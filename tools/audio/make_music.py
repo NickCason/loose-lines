@@ -1,0 +1,76 @@
+"""Render, master, encode and check the music. Same seed, same sound.
+  python make_music.py <work folder> render [piece ...]     play the pieces and write their stems as wavs, with everything the game needs to know beside them
+  python make_music.py <work folder> encode [megabytes]     measure every stem at every bit rate, spend the megabytes where the ear needs them, and put the finished
+                                                            set in public/audio in one go (default 4.95 for the whole folder). The game's folder is not touched
+                                                            before that, and pieces that are not in the work folder stay as they are
+  python make_music.py <work folder> table                  music.json for the wavs, for tools/audio/play_race.mjs"""
+import glob, json, os, shutil, sys, time, numpy as np, soundfile as sf
+from scipy.ndimage import minimum_filter1d, uniform_filter1d
+from band import SR
+from codec import decode, encode, nmr
+from song import mask
+import look
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../public/audio'); TARGET = -18.; CEIL = 10 ** (-2.2 / 20)
+ORDER = ['rhythm', 'band', 'melody', 'tune', 'colour']; RATES = [36, 44, 52, 60, 68, 76, 84, 96]
+
+def lead_line(x, s):
+    """How loud the tune is in every eighth of the loop, 0 to 9: the engine steps back under it."""
+    from mixcheck import kpow
+    p = kpow(x); d = 30 / s.bpm; v = np.array([p[int((s.I / SR + k * d) * SR):int((s.I / SR + (k + 1) * d) * SR)].mean() for k in range(s.bars * 8)]); v = np.sqrt(v / np.percentile(v, 90)); return ''.join(str(int(round(9 * min(1, q)))) for q in v)
+
+def render(name, work):
+    from tunes import PIECES
+    t = time.process_time(); s = PIECES[name](); stems, start, L = s.mix(); ink = sum(x for k, x in stems.items() if k != 'colour'); full = sum(stems.values()); w = f'{work}/{name}.wav'; g = .1
+    for _ in range(2): sf.write(w, ink[start:start + L] * g, SR, subtype='FLOAT'); g *= 10 ** ((TARGET - look.loud(w)[0]) / 20)
+    # One gain curve for all stems. It looks only 12 ms either way, so it repeats with the music and the loop stays exact.
+    need = np.minimum(1, CEIL / (np.abs(full * g).max(1) + 1e-9)); hold = uniform_filter1d(minimum_filter1d(need, 1153), 577); full = full * g * hold[:, None]; ink = ink * g * hold[:, None]; sf.write(w, full, SR, subtype='FLOAT')
+    for k, x in stems.items(): sf.write(f'{work}/{name}-{k}.wav', x * g * hold[:, None], SR, subtype='FLOAT')
+    order = [k for k in ORDER if k in stems]; tune = stems.get('melody', stems.get('tune'))
+    info = {'bpm': round(s.bpm, 6), 'bars': s.bars, 'introBars': s.intro, 'loopStart': start / SR, 'loopLength': L / SR, 'stems': [f'{name}-{k}.m4a' for k in order], 'lead': lead_line(tune, s), 'chords': [mask(h) for c in s.chords for h in (c.split('/') if '/' in c else (c, c))],
+            **({'rests': s.rests} if s.rests else {}), **({'major': True} if s.major else {})}
+    json.dump(info, open(f'{work}/{name}.json', 'w')); json.dump({k: sorted(float(round(q, 4)) for q in v) for k, v in s.onsets.items()}, open(f'{work}/{name}.onsets.json', 'w'))
+    body = slice(s.I, s.I + L); e = [round(v) for v in look.curve(ink[body], SR, 960 / s.bpm)]; col = f"  colour adds {look.curve(full[body], SR, L / SR - .1)[0] - look.curve(ink[body], SR, L / SR - .1)[0]:.1f} dB" if 'colour' in stems else ''
+    print(f'{name:6} loop {L / SR:.2f}s  peak {20 * np.log10(np.abs(full).max()):.1f} dB  limiter {20 * np.log10(hold.min()):.1f} dB{col}  | bands ' + ' '.join(f'{b:.0f}' for b in look.bands(ink[body].mean(1), SR)) + f' | 4-bar levels {e} | {time.process_time() - t:.0f}s cpu', flush=True)
+
+def join(m, folder):
+    """Where to jump back. The music repeats exactly, the coding noise does not: take the 50 ms (browsers disagree by up to 44 about where a file
+    starts) in which the two decoded copies agree best."""
+    L = round(m['loopLength'] * SR); lo = round((m['introBars'] * 240 / m['bpm'] + 1.2) * SR); lo += -lo % 480; score = 0
+    for f in m['stems']:
+        y = decode(f'{folder}/{f}'); n = len(y) - L - lo; a, b = y[lo:lo + n], y[lo + L:lo + L + n]; score = score + uniform_filter1d(((a - b) ** 2).sum(1), 2400)[1200:-1200] / len(m['stems']) / max((y[lo:] ** 2).mean(), 1e-9)
+    k = int(np.argmin(score[::480])); m['loopStart'] = (lo + k * 480) / SR; return 10 * np.log10(score[k * 480])
+
+def save(path, J): open(path, 'w').write('{\n' + ',\n'.join(f'"{k}": ' + json.dumps(v, separators=(',', ':')) for k, v in J.items()) + '\n}\n')
+def infos(work): return {n: json.load(open(f'{work}/{n}.json')) for n in ('menu', 'porto', 'sumi', 'works', 'fridge') if os.path.exists(f'{work}/{n}.json')}
+
+def encode_all(work, mb):
+    J = infos(work); kept = {n: m for n, m in json.load(open(f'{OUT}/music.json')).items() if n not in J} if os.path.exists(f'{OUT}/music.json') else {}; stay = [f for m in kept.values() for f in m['stems']]; mb -= sum(os.path.getsize(f'{OUT}/{f}') for f in stay) / 1e6; tmp = f'{work}/m4a'; shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp); files = [f for m in J.values() for f in m['stems']]; table = {}; cache = f'{work}/rates.json'; old = json.load(open(cache)) if os.path.exists(cache) else {}
+    for f in files:
+        w = f'{work}/{f[:-4]}.wav'; key = f'{os.path.getmtime(w):.0f}'
+        if old.get(f, {}).get('key') == key: table[f] = old[f]; continue
+        x, _ = sf.read(w); secs = len(x) / SR; cut = x[SR * 6:SR * 26]; sf.write(f'{work}/_c.wav', cut, SR, subtype='FLOAT'); r = []
+        for k in RATES:
+            who = encode(f'{work}/_c.wav', f'{work}/_c.m4a', k, cutoff=11000 if k < 44 else 13000 if k < 60 else 14500); r.append((k, round(float(nmr(cut, decode(f'{work}/_c.m4a'))[0]), 2)))
+        table[f] = {'key': key, 'secs': secs, 'nmr': r, 'who': who}; json.dump({**old, **table}, open(cache, 'w')); print(f'{f:22} ' + ' '.join(f'{k}:{v:.1f}' for k, v in r), flush=True)
+    # raise the worst-sounding stem until the money is gone
+    pick = {f: 0 for f in files}; size = lambda: sum(table[f]['secs'] * (table[f]['nmr'][i][0] + 2) * 125 for f, i in pick.items())
+    while True:
+        up = [f for f in files if pick[f] < len(RATES) - 1]
+        if not up: break
+        f = max(up, key=lambda f: table[f]['nmr'][pick[f]][1]); pick[f] += 1
+        if size() > mb * 1e6: pick[f] -= 1; break
+    for f in files:
+        k, v = table[f]['nmr'][pick[f]]; encode(f'{work}/{f[:-4]}.wav', f'{tmp}/{f}', k, cutoff=11000 if k < 44 else 13000 if k < 60 else 14500); print(f'{f:22} {k} kbit/s, noise to mask {v:.1f} dB, {os.path.getsize(f"{tmp}/{f}") / 1000:.0f} kB', flush=True)
+    for n, m in J.items(): print(f'{n:6} join {join(m, tmp):.0f} dB under the music, jumps back to {m["loopStart"]:.2f} s')
+    whole = {**kept, **J}; save(f'{tmp}/music.json', {n: whole[n] for n in ('menu', 'porto', 'sumi', 'works', 'fridge') if n in whole})
+    for f in os.listdir(tmp): shutil.copy(f'{tmp}/{f}', f'{OUT}/{f}.new')
+    for f in os.listdir(tmp): os.replace(f'{OUT}/{f}.new', f'{OUT}/{f}')
+    for f in glob.glob(f'{OUT}/*.m4a'):
+        if os.path.basename(f) not in files + stay: os.remove(f)
+    print(f'{table[files[0]]["who"]}: public/audio {sum(os.path.getsize(f) for f in glob.glob(OUT + "/*")) / 1e6:.2f} MB')
+
+if __name__ == '__main__':
+    work, what, *rest = sys.argv[1:]; os.makedirs(work, exist_ok=True)
+    if what == 'render': [render(n, work) for n in rest or ['menu', 'porto', 'sumi', 'works', 'fridge']]
+    elif what == 'encode': encode_all(work, float(rest[0]) if rest else 4.95)
+    else: J = infos(work); [m.update(stems=[f.replace('.m4a', '.wav') for f in m['stems']]) for m in J.values()]; save(f'{work}/music.json', J)

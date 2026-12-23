@@ -1,0 +1,10 @@
+node_modules
+dist
+shots
+*.blend
+*.blend1
+/scratch
+.DS_Store
+
+__pycache__
+*.pyc

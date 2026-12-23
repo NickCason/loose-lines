@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Listening room</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #23212b; --soft: #6d6a75; --line: #cfc7b4; --blue: #2b4a9b; --red: #c23b22; --gold: #b7801a }
+  * { box-sizing: border-box }
+  body { margin: 0 auto; max-width: 60rem; padding: 1.5rem 1.25rem 5rem; background: #f7f2e6; color: var(--ink); font: 1rem/1.45 ui-serif, Georgia, serif }
+  h1 { font-size: 1.9rem; margin: 0 }
+  h2 { font-size: 1.2rem; margin: 2.2rem 0 .3rem; padding-top: .7rem; border-top: 2px solid var(--ink) }
+  p { margin: .2rem 0 .8rem; color: var(--soft); max-width: 42rem }
+  button { font: inherit; color: var(--ink); background: #fffdf6; border: 1.5px solid var(--ink); border-radius: 3px; padding: .5rem .8rem; margin: 0 .4rem .5rem 0; min-height: 2.75rem; cursor: pointer }
+  button:hover { background: #fff } button:active, button.on { background: var(--blue); color: #fff; border-color: var(--blue) }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--red); outline-offset: 2px }
+  .big { background: var(--red); color: #fff; border-color: var(--red); font-size: 1.1rem; padding: .7rem 1.2rem } .big:hover { background: #a93019 }
+  .rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: .1rem 1.6rem; margin: .4rem 0 .8rem }
+  label { display: grid; grid-template-columns: 8.5rem 1fr 2.6rem; align-items: center; gap: .6rem; min-height: 2.4rem }
+  input[type=range] { width: 100%; accent-color: var(--blue) } select { font: inherit; padding: .3rem; background: #fffdf6; grid-column: 2 / 4 }
+  output { font-variant-numeric: tabular-nums; text-align: right; color: var(--soft) }
+  #now { position: sticky; top: 0; background: #f7f2e6; padding: .5rem 0; border-bottom: 1px solid var(--line); min-height: 2.6rem; z-index: 1 }
+  #now b { color: var(--gold) }
+</style>
+<h1>Listening room</h1>
+<p>Every sound in the game, on its own and then together. Headphones first, then a phone speaker.</p>
+<button id="wake" class="big">Turn the sound on</button>
+<div id="now" role="status">Silent until you press the button.</div>
+<main hidden>
+  <h2>A lap with everything</h2><p>A recorded lap with the real car, rivals and smashes, at the volumes the game starts with. This is the mix to judge. The laps run 48 seconds. The small speaker takes away what a phone cannot play, so you can hear what is left.</p><div id="laps"></div><button id="small" aria-pressed="false">Small speaker</button>
+  <h2>One thing at a time</h2><p>Short runs that end by themselves.</p><div id="drives"></div>
+  <h2>Music</h2><p>Intensity brings the band from next door into the room. The third layer comes in with a chain above ×5 or a slide in the gold.</p><div id="music"></div><button id="rich" aria-pressed="false">Third layer</button><div id="mix" class="rows"></div>
+  <h2>Hits</h2><p>Strength decides how much paper tears and how many lines fall.</p><div id="strength" class="rows"></div><div id="hits"></div>
+  <h2>Things that live in the drawings</h2><div id="things"></div>
+  <h2>Interface</h2><div id="ui"></div>
+  <h2>The car by hand</h2><p>Start the engine, then move the sliders. Grip is how much the rear tyres are asked for: 1 is all they have. Load follows the throttle.</p><button id="run">Start the engine</button><button id="up">Gear up</button><button id="down">Gear down</button><button id="bang">Backfire</button><button id="goldhold">Hold for gold</button><div id="car" class="rows"></div>
+</main>
+<script type="module" src="./listen.js"></script>
+</html>
