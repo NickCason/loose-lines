@@ -1,9 +1,10 @@
 // Sound, tested as numbers: the engine's DSP runs here in Node, the one-shots are plain functions, the music is files on disk.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { GameAudio } from '../src/audio/index.js'
-import { bake, NAMES, variants } from '../src/audio/foley.js'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { GameAudio, mend, pieceFor } from '../src/audio/index.js'
+import { bake, LOOPS, NAMES, rateOf, variants } from '../src/audio/foley.js'
+import { room } from '../src/audio/scenes.js'
 
 const SR = 48000
 let Car
@@ -150,72 +151,43 @@ test('UNDO plays the last seconds backwards', () => {
     at = (s) => x.slice((s - 0.5) * SR, (s - 0.35) * SR)
   assert.ok(peakNear(at(3.3), firing(0.8), 0.25) > peakNear(at(4.6), firing(0.5), 0.25))
 })
-test('every one-shot bakes clean', () => {
+// Everything hit() knows. (The desk's own sounds are asked for by name in the interface.)
+const text = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
+const module_ = text('../src/audio/index.js')
+const between = (a, b) => module_.slice(module_.indexOf(a), module_.indexOf(b, module_.indexOf(a)))
+const KINDS = [...between('const KINDS = {', '\n}').matchAll(/^  (\w+): \[/gm)].map((m) => m[1])
+const DESK = [...between('const UI = {', '\n}').matchAll(/^  (\w+): /gm)].map((m) => m[1])
+
+test('everything that can be asked for exists, and no two sounds share a name', () => {
+  assert.ok(KINDS.length >= 60 && DESK.length >= 18)
   for (const k of [
-    'wood',
-    'stone',
-    'glass',
-    'metal',
-    'paper',
-    'cloth',
-    'foliage',
-    'person',
-    'cone',
-    'car',
-    'water',
-    'bell',
-    'fruit',
-    'tick',
-    'select',
-    'back',
-    'page',
-    'stamp',
-    'cap',
-    'undo',
-    'count',
-    'go',
-    'lap',
-    'star',
-    'deny',
-    'whoosh',
-    'draw',
-    'flutter',
-    'meow',
-    'purr',
-    'blot',
-    'motor',
-    'relay',
-    'barrier',
-    'steam',
-    'splash',
-    'nib',
-    'creak',
-    'thud',
-    'cheer',
-    'taiko',
-    'chime',
-    'toll',
-    'woof',
-    'monster',
-    'roar',
-    'rocket',
-    'lala',
-    'sharpen',
-    'flip',
+    ...KINDS,
+    ...DESK,
+    'rip',
+    'sticks',
+    'boom',
+    'land',
+    'clunk',
+    'touch',
     'ting',
     'rim',
-    'touch'
+    'pluck',
+    'toot',
+    ...Object.keys(LOOPS)
   ])
     assert.ok(NAMES.includes(k), k)
-  assert.equal(
-    new Set(readFileSync(new URL('../src/audio/foley.js', import.meta.url), 'utf8').match(/^  \w+(?=: \[\s*\d+,\s*[\d.]+,\s*(?:\(|s\b))/gm))
-      .size,
-    NAMES.length,
-    'no two sounds share a name'
+  const keys = ['foley', 'voices', 'scenes'].flatMap((f) =>
+    [...text(`../src/audio/${f}.js`).matchAll(/^  (\w+): \[(?:$|\d)/gm)].map((m) => m[1])
   )
+  assert.deepEqual(
+    keys.filter((k, i) => keys.indexOf(k) !== i),
+    []
+  )
+})
+test('every one-shot bakes clean', () => {
   for (const n of NAMES)
     for (let v = 0; v < variants(n); v++) {
-      const x = bake(n, v, 22050)
+      const x = bake(n, v, rateOf(n, 44100))
       let peak = 0,
         sum = 0
       for (const y of x) {
@@ -225,8 +197,193 @@ test('every one-shot bakes clean', () => {
       }
       assert.ok(Math.abs(peak - 1) < 1e-3, n)
       assert.ok(Math.abs(sum / x.length) < 0.004, n + ' has DC')
-      assert.ok(Math.abs(x[x.length - 1]) < 1e-3, n + ' ends in a click')
+      if (!(n in LOOPS)) assert.ok(Math.abs(x[x.length - 1]) < 1e-3, n + ' ends in a click')
     }
+})
+test('what goes round for ever has no seam', () => {
+  // the gallery at night goes round once a minute
+  const ear = room(4000, 0),
+    minute = 60 * 4000
+  for (let i = 4000 * 2.5; i + minute < ear.length; i++) assert.equal(ear[i + minute], ear[i])
+  for (const n in LOOPS) {
+    const x = bake(n, 0, 24000),
+      steps = Array.from(x, (y, i) => Math.abs(y - x[(i + x.length - 1) % x.length]))
+    const usual = [...steps].sort((a, b) => a - b)[(steps.length * 0.995) | 0]
+    assert.ok(steps[0] <= usual * 1.2, `${n}: ${steps[0]} at the join, ${usual} elsewhere`)
+  }
+})
+test('two cars stand to their sides, what is hit stays where it is, and the second has no tape', () => {
+  const play = (car, state, hit) => {
+    const p = {}
+    for (const d of Car.parameterDescriptors) p[d.name] = [state[d.name] ?? d.defaultValue]
+    let left = 0,
+      right = 0
+    for (let b = 0; b < 700; b++) {
+      const L = new Float32Array(128),
+        R = new Float32Array(128)
+      car.process([hit ? [new Float32Array(128).fill(hit)] : []], [[L, R]], p)
+      if (b > 350)
+        for (let i = 0; i < 128; i++) {
+          left += L[i] ** 2
+          right += R[i] ** 2
+        }
+    }
+    return [db(Math.sqrt(left)), db(Math.sqrt(right))]
+  }
+  const pull = { ...on(0.6), speed: 30 },
+    middle = play(new Car(), pull),
+    [l, r] = play(new Car({ processorOptions: { second: true } }), { ...pull, side: 0.35 })
+  assert.ok(Math.abs(middle[0] - middle[1]) < 1.5, 'one car is in the middle')
+  const moved = r - l - (middle[1] - middle[0])
+  assert.ok(moved > 3 && moved < 4.5, `two are not: ${moved} dB`)
+  assert.ok(r < middle[1] && r > middle[1] - 3, 'and both together are about as loud as one was')
+  const [hl, hr] = play(new Car(), { time: 0, side: -1 }, 0.1)
+  assert.ok(Math.abs(hl - hr) < 0.1, 'hits keep their own place')
+  const second = new Car({ processorOptions: { second: true } })
+  play(second, pull)
+  assert.ok(play(second, { time: -1 })[0] < -100, 'nothing to rewind')
+})
+test('a loop that nobody asks for any more is put away', () => {
+  const a = new GameAudio({ base: '/audio/' }),
+    ends = []
+  a.loops = {
+    rain: {
+      next: 1,
+      level: 0.5,
+      gain: { disconnect: () => ends.push('gone') },
+      readings: [0, 1].map((k) => ({ stop: () => ends.push(k) }))
+    },
+    wind: { next: 9, level: 0.5, gain: {}, readings: [] },
+    snow: { next: 0, level: 0, gain: null }
+  }
+  a.rest(5)
+  assert.deepEqual(ends, [], 'it has only just stopped raining')
+  a.rest(10)
+  assert.deepEqual(ends, [0, 1, 'gone'])
+  assert.ok(!a.loops.rain.gain && a.loops.wind.gain, 'and the wind still blows')
+})
+test('the glass sounds while either of two drivers holds the gold', () => {
+  const a = new GameAudio({ base: '/audio/' }),
+    held = () => a.drivers.map((d) => d.held > 0)
+  Object.defineProperty(a, 'live', { value: true })
+  a.ctx = { currentTime: 0 }
+  a.gold(true, 1, 0)
+  a.gold(true, 0, 1)
+  assert.deepEqual(held(), [true, true])
+  a.gold(false, 0, 0)
+  assert.deepEqual(held(), [false, true])
+  a.gold(false, 0, 1)
+  assert.deepEqual(held(), [false, false])
+})
+test('a toot, and every note of a flood, belong to the chord that is playing when they sound', () => {
+  const index = JSON.parse(text('../public/audio/music.json')),
+    midi = (rate, base) => Math.round(base + 12 * Math.log2(rate)),
+    // the notes that these are recorded at: see scenes.js
+    at = { bloom: 50, dew: 81 }
+  for (const id in index) {
+    const info = index[id],
+      a = new GameAudio({ base: '/audio/' }),
+      heard = []
+    let beat = 0
+    Object.defineProperty(a, 'live', { value: true })
+    Object.defineProperty(a, 'place', { get: () => beat })
+    a.playing = { info }
+    a.play = (name, gain, pan, rate, delay = 0) => at[name] && heard.push([name, midi(rate, at[name]), delay])
+    const inside = (note, later) => {
+      const half = Math.floor((beat + (later * info.bpm) / 60) / 2) % info.chords.length
+      return (info.chords[half] >> note % 12) & 1
+    }
+    for (beat = 0; beat < info.bars * 4; beat += 0.7) {
+      assert.ok(inside(midi(a.inTune('toot'), 65), 0), `${id}: a toot at beat ${beat}`)
+      heard.length = 0
+      a.flood(0.2 + 0.8 * ((beat * 7) % 1), 0)
+      assert.ok(heard.length >= 2)
+      for (const [name, note, delay] of heard) assert.ok(inside(note, delay), `${id}: ${name} ${note} at beat ${beat}`)
+    }
+  }
+})
+test('any name gets a piece of music, and always the same one', () => {
+  const index = JSON.parse(text('../public/audio/music.json'))
+  for (const id in index) assert.equal(pieceFor(id, index), id)
+  for (const id of [
+    'menu',
+    'gallery',
+    'studio',
+    'crayon',
+    'blackout',
+    'neon',
+    'track-1a2b',
+    'daily 2027-01-01',
+    '',
+    0,
+    1,
+    2,
+    3,
+    99,
+    undefined
+  ]) {
+    const a = pieceFor(id, index)
+    assert.ok(index[a], `${id} got ${a}`)
+    assert.equal(pieceFor(id, index), a)
+  }
+  assert.equal(pieceFor('brush', index), 'sumi')
+  assert.equal(pieceFor(2, index), 'works')
+})
+test('a loop is mended where its two ends meet', () => {
+  const info = { loopStart: 0.1, loopLength: 1 },
+    copy = (i) => Math.sin(i / 40) + 0.2 * Math.sin(i * i), // the same tune, and noise that is never the same twice
+    d = Float32Array.from({ length: SR * 1.3 }, (_, i) => copy(i)),
+    before = d.slice(),
+    a = Math.round(0.1 * SR),
+    b = Math.round(1.1 * SR),
+    from = b - Math.round(0.03 * SR)
+  mend({ sampleRate: SR, length: d.length, numberOfChannels: 1, getChannelData: () => d }, info)
+  assert.ok(Math.abs(d[b - 1] - before[a - 1]) < 1e-6, 'what comes last in the loop is what comes before its beginning')
+  assert.deepEqual(d.slice(0, from), before.slice(0, from), 'nothing before that is touched')
+  assert.deepEqual(d.slice(b), before.slice(b), 'and nothing after it')
+  const short = {
+    sampleRate: SR,
+    length: 100,
+    numberOfChannels: 1,
+    getChannelData: () => assert.fail('a file that is too short is left alone')
+  }
+  mend(short, info)
+})
+test('layers that take turns follow the rota, and never leave the room empty', () => {
+  const index = JSON.parse(text('../public/audio/music.json'))
+  for (const id in index) {
+    const info = index[id]
+    if (!info.rests) continue
+    for (const [stem, n, k, from, to] of info.rests)
+      assert.ok(info.stems[stem] && k >= 0 && k < n && from >= 0 && from < to && to <= info.bars, `${id}: ${[stem, n, k, from, to]}`)
+    const stems = info.stems.map((_, i) => {
+      const told = []
+      return { i, told, rest: { gain: { setTargetAtTime: (v, t) => told.push([v, t]) } } }
+    })
+    GameAudio.prototype.rota.call({ playing: { stems } }, info, 0)
+    for (const { told } of stems)
+      told.forEach(([v, t], j) => assert.ok(v === j % 2 && (!j || t > told[j - 1][1]), 'one leaves, then it comes back'))
+    const bar = 240 / info.bpm,
+      level = ({ told }, t) => told.findLast((x) => x[1] <= t)?.[0] ?? 1
+    let alone = 0
+    for (let b = 0; b < info.bars * 12; b++) {
+      const t = (info.introBars + b + 0.5) * bar
+      assert.ok(
+        stems.some((s) => level(s, t)),
+        `${id}: silence in bar ${b}`
+      )
+      alone = stems.slice(1).some((s) => level(s, t)) ? 0 : alone + 1
+      assert.ok(alone <= 8, `${id}: nothing but footsteps for ${alone} bars at bar ${b}`)
+    }
+  }
+})
+test('the documents name every sound', () => {
+  const path = ['../docs/public/SOUND.md', '../docs/SOUND.md'].find((p) => existsSync(new URL(p, import.meta.url))),
+    words = new Set(text(path).match(/\w+/g))
+  assert.deepEqual(
+    [...KINDS, ...DESK, ...Object.keys(LOOPS), 'snow', 'hall'].filter((k) => k !== 'rim' && !words.has(k)),
+    []
+  )
 })
 test('without any audio support the game still runs', async () => {
   const a = new GameAudio({ base: '/audio/' })
@@ -246,41 +403,58 @@ test('without any audio support the game still runs', async () => {
   a.gold(true)
   a.gold(true, 1)
   a.gold(false)
+  a.second(0.016, { rpm: 0.5 })
+  a.shift(3, 1)
+  a.skid('grass', 1)
+  a.land(1, 1)
+  a.horn(1)
+  a.backfire(1)
+  a.gold(true, 2, 1)
+  a.second(0.016, null)
   a.hit('meow', 1, 0)
+  a.loop('rain', 0.5)
+  a.horn()
   a.setIntensity(0.2)
   a.setVolumes({ music: 0 })
   await null
-  assert.equal(a.beat, 0)
+  for (let i = 0; i < 3; i++) {
+    const b = a.beat()
+    assert.ok(
+      b.live === false && b.bpm === 100 && b.phase >= 0 && b.phase < 1 && b.bar === Math.floor(b.beat / 4),
+      'it counts on without music'
+    )
+  }
   a.dispose()
   a.dispose()
 })
 test('the music is all there, small enough, and loops inside its files', () => {
   const dir = new URL('../public/audio/', import.meta.url),
     index = JSON.parse(readFileSync(new URL('music.json', dir)))
-  for (const [id, stems] of [
-    ['menu', 2],
-    ['porto', 3],
-    ['sumi', 3],
-    ['works', 3],
-    ['fridge', 2]
-  ]) {
-    const m = index[id]
-    assert.equal(m.stems.length, stems, id)
-    assert.ok(m.loopLength >= 40 && m.loopLength <= 64)
+  for (const id in index) {
+    const m = index[id],
+      length = m.introBars * (240 / m.bpm) + m.loopLength
+    assert.ok(m.stems.length >= 2 && m.stems.length <= 3, id)
+    assert.ok(m.loopLength >= 40 && m.loopLength <= 72)
     assert.equal(m.chords.length, m.bars * 2, 'a chord for every half bar')
     assert.equal(m.lead.length, m.bars * 8)
+    assert.ok(
+      !m.pan || (m.pan.length === m.stems.length && m.pan.every((x) => Math.abs(x) <= 1)),
+      id + ' knows where its loudspeakers stand'
+    )
+    assert.ok(m.cuts.length >= 4, id + ' has places to cut a film')
+    m.cuts.forEach(([t, w], i) => assert.ok(t >= 0 && t < length && w >= 1 && w <= 3 && (!i || t > m.cuts[i - 1][0]), `${id}: cut ${i}`))
     assert.ok(
       m.chords.every((c) => c & 4095 && c >> 12 < 12 && (c >> (c >> 12)) & 1),
       'every root is in its chord'
     )
     for (const sr of [48000, 44100, 32000])
       assert.ok(Math.abs(m.loopLength * sr - Math.round(m.loopLength * sr)) < 1e-6, 'whole samples at ' + sr)
-    for (const f of m.stems) {
+    for (const f of m.stems.filter((f) => f.endsWith('.m4a'))) {
       const b = readFileSync(new URL(f, dir)),
         i = b.indexOf('mvhd'),
         secs = b.readUInt32BE(i + 20) / b.readUInt32BE(i + 16)
       assert.ok(secs > m.loopStart + m.loopLength + 0.1, `${f}: ${secs}`)
     }
   }
-  assert.ok(readdirSync(dir).reduce((s, f) => s + statSync(new URL(f, dir)).size, 0) < 5e6)
+  assert.ok(readdirSync(dir).reduce((s, f) => s + statSync(new URL(f, dir)).size, 0) < 9e6)
 })

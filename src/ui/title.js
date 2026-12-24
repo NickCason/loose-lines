@@ -1,11 +1,13 @@
-// The name, drawn across the picture, and the desk it opens onto.
-import { button, curve, el, hatch, rnd, stamp } from './ink.js'
-import { pinup } from './install.js'
+// The name, drawn across the picture.
+import { work } from '../ink/rehearsal.js'
+import { curve, el, hatch, rnd, stamp } from './ink.js'
 import { NAME } from './name.js'
+import { lineSoFar, underway } from './underway.js'
 const NS = 'xmlns="http://www.w3.org/2000/svg"'
 /**
  * Big lettering, drawn the way the world is drawn: white paper letters, a wash that strays from the line, ruled shadow, and the outline gone over three times.
  * The three passes are the three drawings of the marker font, so any name works and it can boil.
+ * It is hidden from screen readers, which would say it once for every pass: whatever it stands in has to have a label.
  */
 export function wordmark(lines, { seed = 2, indent = 40, wash = ['#e2503a', '#e2503a', '#ea7a3c', '#efa63c', '#e2503a', '#d8465c'] } = {}) {
   const r = rnd(seed),
@@ -21,7 +23,16 @@ export function wordmark(lines, { seed = 2, indent = 40, wash = ['#e2503a', '#e2
           `<text class="wash mB" x="${i * indent - 2.2}" y="${i * 88 + 2.6}">${[...t.toUpperCase()].map((c) => `<tspan fill="${wash[k++ % wash.length]}">${c === ' ' ? '&#160;' : c}</tspan>`).join('')}</text>`
       )
       .join('')
-  return `<svg ${NS} class="wordmark" viewBox="-8 -84 ${W} ${H + 26}"><defs><clipPath id="${id}">${T('mA', 5.5, 6.5)}</clipPath></defs><g>${T('halo mA')}${T('halo mA', 5.5, 6.5)}</g><path class="hatch" clip-path="url(#${id})" d="${hatch(-10, -90, W + 20, H + 40, r, { gap: 3.1, slope: 1.1, wob: 0.5 })}"/>${T('body mA')}<g class="washes">${colour}</g><g class="lines">${T('ln mA l0')}${T('ln mB l1', 0.5, -0.4)}${T('ln mC l2', -0.4, 0.5)}</g></svg>`
+  return `<svg ${NS} class="wordmark" aria-hidden="true" viewBox="-8 -84 ${W} ${H + 26}"><defs><clipPath id="${id}">${T('mA', 5.5, 6.5)}</clipPath></defs><g>${T('halo mA')}${T('halo mA', 5.5, 6.5)}</g><path class="hatch" clip-path="url(#${id})" d="${hatch(-10, -90, W + 20, H + 40, r, { gap: 3.1, slope: 1.1, wob: 0.5 })}"/>${T('body mA')}<g class="washes">${colour}</g><g class="lines">${T('ln mA l0')}${T('ln mB l1', 0.5, -0.4)}${T('ln mC l2', -0.4, 0.5)}</g></svg>`
+}
+/** Crop each drawing of the name in e to its ink. */
+export function crop(e) {
+  for (const s of e.querySelectorAll('.wordmark')) {
+    if (!s.getClientRects().length) continue
+    const b = s.querySelector('.lines').getBBox(),
+      n = s.querySelectorAll('.body').length
+    if (b.width > 10) s.setAttribute('viewBox', `${(b.x - 4).toFixed(0)} -82 ${(b.width + 12).toFixed(0)} ${n * 88 + 8}`)
+  }
 }
 /** two tyres sliding under the name: broad, dry, and off the page at the end */
 const skid = () => {
@@ -57,6 +68,7 @@ const skid = () => {
   }
   return `<svg ${NS} class="skid" viewBox="0 0 1100 130"><path class="tyre" d="${tyre}"/><path class="gap" d="${gap}"/></svg>`
 }
+/** The name over the museum, until somebody touches something. */
 export class Title {
   constructor(ui) {
     this.ui = ui
@@ -69,72 +81,36 @@ export class Title {
     this.head.append(stamp('not to scale', 'var(--red)', { cls: 'scale' }))
     this.go = el('div', 'begin on', matchMedia('(pointer: coarse)').matches ? 'tap to begin' : 'press any key')
     this.el.append(this.head, this.go)
-    const B = (html, on, o) => button(html, on, o),
-      D = (t, s) => `<b>${t}</b><small>${s}</small>`,
-      u = ui
-    this.desk = el('nav', 'desk')
-    this.desk.setAttribute('aria-label', 'Desk')
-    this.first = B(D('race', 'three laps, five pencils'), () => u.pick('race'), { cls: 'tab big', tint: 'var(--t1)', sides: 'tbl' })
-    this.desk.append(
-      this.first,
-      B(D('drift', 'two minutes, no straight lines'), () => u.pick('drift'), { cls: 'tab big', tint: 'var(--t2)', sides: 'tbl' }),
-      B(D('free sketch', 'no clock. colour the lot'), () => u.pick('free'), { cls: 'tab big', tint: 'var(--t3)', sides: 'tbl' }),
-      B(D('trace', 'you, against your best lap'), () => u.pick('trace'), { cls: 'tab big', tint: 'var(--t4)', sides: 'tbl' })
-    )
-    const small = el('div', 'two')
-    small.append(
-      B(D('garage', ''), () => u.garage(), { cls: 'tab', sides: 'trbl' }),
-      B(D('settings', ''), () => u.settings(), { cls: 'tab', sides: 'tbl' })
-    )
-    this.desk.append(small)
-    this.el.append(this.desk)
-    this.pin = pinup(ui)
-    this.desk.prepend(this.pin)
     this.el.addEventListener('click', () => this.wake())
   }
-  /** crop each drawing of the name to its ink */
   fit() {
-    for (const s of this.head.querySelectorAll('.wordmark')) {
-      const g = s.querySelector('.lines')
-      if (!s.getClientRects().length) continue
-      const b = g.getBBox(),
-        n = s.querySelectorAll('.body').length
-      if (b.width > 10) s.setAttribute('viewBox', `${(b.x - 4).toFixed(0)} -82 ${(b.width + 12).toFixed(0)} ${n * 88 + 8}`)
-    }
-    this.pin.classList.remove('noroom')
-    if (this.root_tall() && !this.pin.hidden) {
-      const a = this.head.querySelector('.scale').getBoundingClientRect(),
-        b = this.pin.getBoundingClientRect()
-      this.pin.classList.toggle('noroom', b.height > 0 && b.top < a.bottom - 4)
-    }
+    crop(this.head)
   }
-  root_tall() {
-    return this.ui.root.classList.contains('tall')
-  }
-  /** first the name alone, then the desk */
-  open({ asleep = false } = {}) {
-    this.pin.draw()
+  open() {
+    work.begin() // from now on the driver is busy with the museum
     this.fit()
     document.fonts?.ready.then(() => this.fit())
-    this.asleep = asleep
-    this.el.classList.toggle('asleep', asleep)
-    this.el.classList.toggle('drawn', false)
+    this.gone = false
+    this.el.classList.remove('off', 'drawn')
     void this.el.offsetWidth
     this.el.classList.add('drawn')
-    return asleep ? null : this.first
+    return null
   }
+  /** Any key, any finger: the name goes, and the reader is led to the car. If the museum is not there yet, the name stays, and a line at the bottom says how far it is. */
   wake() {
-    if (!this.asleep) return false
-    this.asleep = false
-    this.el.classList.remove('asleep')
-    this.ui.sound('page')
-    this.ui.nav.use(this.el, this.first)
+    if (this.gone) return true
+    this.gone = true
+    const { coming } = this.ui,
+      off = () => this.el.classList.add('off')
+    if (coming) {
+      this.go.innerHTML = lineSoFar(this.ui.game.paint)
+      const end = underway(this.go, { usual: 12, fresh: false })
+      coming.finally(() => {
+        end()
+        off()
+      })
+    } else off()
+    this.ui.enter()
     return true
-  }
-  back() {
-    if (!this.asleep) {
-      this.asleep = true
-      this.el.classList.add('asleep')
-    }
   }
 }

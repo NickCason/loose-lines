@@ -4,19 +4,34 @@ A drifting racer inside a sketchbook. The car is finished. Everything else is st
 
 **Play: https://nickcason.github.io/loose-lines/** (phone or desktop, installs as an app, works offline)
 
-![A red sports car slides across a harbour square drawn in pen and ink. The square is turning to watercolour behind it](docs/pictures/porto.jpg)
+![A red sports car cashes in a long drift. The pen-and-ink street in front of it turns to watercolour, faster than the car can drive](docs/pictures/flood.webp)
 
-- **Slide**, and colour floods out of your tyres into the drawing.
-- **Hit a house**, and it comes apart into the pen strokes it was drawn with.
-- **Press UNDO**, and it puts itself back together.
+- **It begins in a museum**, at night, and you are sitting in the car. Drive into a painting and you are in it.
+- **Slide**, and colour floods out of your tyres into the drawing. Cash in a long chain, and it runs ahead of you down the street.
+- **Hit a house**, and it comes apart into the pen strokes it was drawn with. **Press UNDO**, and it puts itself back together.
+- **Hold a slide in the gold** and somebody hands you a tool: a pencil that draws a ramp, an eraser, an ink bomb, or a fold line that turns your car into a paper plane.
+- **On the last lap** the biggest thing on the sheet wakes up.
 - **Race five pencils:** 4H, 2H, HB, 2B and 6B. The softer the pencil, the ruder the driver.
-- **Keep the page.** At the end you get your own line seen from above, stamped by the reviewer.
+- **Afterwards** you get your own line seen from above, stamped by the reviewer; a review by an art critic, who was there; and a film of the good bits, cut to the music by itself.
 
-| Brush and ink | White pencil on blueprint |
+## The sheets
+
+| | |
 |---|---|
-| ![The same car on a mountain road painted in black ink, under a red sun](docs/pictures/sumi.jpg) | ![The same car at night in a container yard drawn in white pencil on blue paper](docs/pictures/works.jpg) |
+| ![A harbour town at night, lanterns over wet cobbles](docs/pictures/porto-night.jpg) **Porto Storto**, pen and watercolour | ![A mountain road painted in black ink, and a dragon that is one long brush stroke](docs/pictures/sumi-dragon.jpg) **Sumi Pass**, brush and ink |
+| ![A giant pair of compasses walks through a container yard drawn in white pencil](docs/pictures/works-compasses.jpg) **The Works**, white pencil on blueprint | ![A market street under neon umbrellas on black paper](docs/pictures/blackout.jpg) **Blackout**, gel pens on black paper |
+| ![A red road through an illuminated manuscript with castles and a golden sun](docs/pictures/margins.jpg) **The Margins**, tempera and gold leaf | ![A whale swims through the sky of a desert planet and is mirrored in a salt lake](docs/pictures/quiet.jpg) **The Quiet Planet**, thin lines and flat colour |
+| ![A harbour printed in halftone dots with solid black shadows](docs/pictures/issue.jpg) **Issue No. 1**, a comic on newsprint | ![A line drawn by hand in the shape of a heart, and the town that grew round it](docs/pictures/your-own.jpg) **Yours.** Draw a line; it becomes a road, and a world grows round it |
 
-![Three finished pages: a pen drawing, an ink painting and a blueprint, each with the player's line in red and a title block](docs/pictures/pages.jpg)
+Some of them have more than one sky: night, rain, snow, a storm, the evening. Every day there is one sheet that is the same for everybody. And there is one more, which is not in a frame.
+
+## With somebody else
+
+- **Two on one screen:** one road, one sheet, two colours. On a phone or tablet lying on a table you sit opposite each other, each the right way up.
+- **"Here is my lap. Beat it."** Your best lap goes into a link, all of it, in some four hundred letters. Whoever opens it races your car on tracing paper. A track that you have drawn travels in the same way.
+- **Little hands:** for somebody who is four, cannot read and cannot lose.
+
+![Two people play on one tablet that lies between them, the upper half turned round](docs/pictures/two.jpg)
 
 ## Driving
 
@@ -25,33 +40,35 @@ A drifting racer inside a sketchbook. The car is finished. Everything else is st
 | Steer | arrows or A D | left stick | thumb anywhere on the left |
 | Go, brake | up, down or W S | triggers | automatic, BRAKE |
 | Slide | space | A | hold DRIFT |
-| Ink (boost) | shift | B | INK |
+| Ink (boost) | shift or X | B | INK |
 | UNDO | Z | Y | UNDO |
+| Use a tool | E | left shoulder | the button that comes with it |
+| Horn | H | press the left stick | tap the free side |
 | Camera, back on the road, pause | C, R, Esc | X, Back, Start | |
 
 A drift is something you hold. As the angle grows, a ring closes round the car, and one stretch of it is gold: stay there and the points double. You can also start a slide by flicking the wheel or braking into a bend.
 
-There are four ways to play (race, drift, free sketch, and tracing your own best lap), a flip-book that replays the run from six cameras and saves the good bits as films, and five gold pen nibs hidden on every sheet.
+There are three finished cars, and they drive as differently as they look. The five pencils can be driven too, once you have beaten them. In the garage there are pens: draw on your car, and it stays drawn on.
+
+![Three cars: a low red coupé, a blue long-tailed needle with free-standing wheels, and a boxy yellow estate with the pencil it was drawn with on its roof](docs/pictures/cars.jpg)
 
 ## How it is made
 
 [three.js](https://threejs.org), no game engine, no downloaded art, no samples. Every line, wash, house, tree, sound and tune is made by code in this repository.
 
-- **`src/ink/` draws.** The world is two things: flat pieces of paper and pen strokes. Colour and ink are kept apart until the last step, so the colour can stray from its lines. Shading is ruled hatching that stays stuck to a wall and still keeps the same spacing on the page at any distance.
+- **`src/ink/` draws.** The world is two things: flat pieces of paper and pen strokes. Colour and ink are kept apart until the last step, so the colour can stray from its lines. Shading is ruled hatching that stays stuck to a wall and still keeps the same spacing on the page at any distance. A sheet may bring [a style of its own](docs/INK.md).
 - **`src/kit/` is a small kit for drawing buildings by hand in code**, and `src/maps/` holds the sheets. They are drawn on your device, in a worker, in a second or two. [How to draw a map](docs/KIT.md).
-- **Nothing in the world is animated by hand-kept state.** A smashed wall is one line in a table (when, where, how hard), and the graphics card works out where every piece is from the clock. That is why slow motion, UNDO and replays come free.
+- **Nothing in the world is animated by hand-kept state.** A smashed wall is one line in a table (when, where, how hard), and the graphics card works out where every piece is from the clock. That is why slow motion, UNDO, replays and the film come free.
 - **`src/car/` drives:** four springs, four tyres that each know their own load, and a drift that is a balance instead of a trick. [What drifting is, and how the car does it](docs/PHYSICS.md).
-- **`blender/car.py` models the car**, from numbers.
-- **`src/audio/` is synthesised**, band included. The tyres are part squeal, part pencil on rough paper. [How it sounds](docs/SOUND.md).
+- **`blender/` models the cars**, from numbers: `shop.py` is the workshop, and `car.py`, `needle.py` and `brick.py` say what is special about each.
+- **`src/audio/` is synthesised**, band included: nine pieces of music and a few hundred noises. [How it sounds](docs/SOUND.md).
 
 [The idea behind it all](docs/DESIGN.md).
-
-![Portrait of the car on a sheet of drawing paper, with construction lines and dimensions round it](docs/car/hero.jpg)
 
 ```bash
 npm install
 npm run dev        # http://127.0.0.1:5310
-npm test
+npm test           # LONG=1 npm test for the slow ones too
 npm run build
 ```
 

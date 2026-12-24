@@ -187,10 +187,7 @@ export function life(w) {
   w.flock({ kind: 'gull', x: -40, z: 70, y: 9, n: 6, flying: true, wide: 26 })
   // steam: two plumes, a leak everybody knows about, a trap, a relief valve, and the kettle
   g.far(() => {
-    for (const [x, y, z, a, b, d, T, yaw] of [
-      [203, 80, -191, 8, 17, [6, 11, 3], 4.6, 0.9],
-      [82, 60, -72, 6, 13, [5, 9, 2], 3.9, 0.3]
-    ])
+    for (const [x, y, z, a, b, d, T, yaw] of [[82, 60, -72, 6, 13, [5, 9, 2], 3.9, 0.3]])
       for (const q of [0, Math.PI / 2]) puffs(w, x, y, z, { n: 4, r0: a, r1: b, d, T, yaw: yaw + q, range: 420, o: { w: 1.8 } })
   })
   {

@@ -79,9 +79,10 @@ export function stick(g, x, z, r, h, color, crayon, label = '') {
   )
 }
 
-export function gate(w, g) {
+/** s: metres along the road, title: what it says, in one line or two. */
+export function gate(w, g, s = START, title = ['DINOSOR RASE']) {
   w.onRoad(
-    START,
+    s,
     0,
     (h, p) => {
       const X = p.w / 2 + 3.4,
@@ -96,7 +97,9 @@ export function gate(w, g) {
             f = (u, v) => [(u - 0.5) * 2 * L, 8.2 + v * 5.4 - Math.sin(u * 3.14) * 0.7 + (u - 0.5) * 0.8, 0.5 + Math.sin(u * 9) * 0.16]
           g.sheet(f, 9, 3, 'white', { both: true, lu: [0, 1], lv: [0, 1], pen: { w: 2.4, rank: 0 } })
           g.at(0, 0, 0.75, 0, () => {
-            write(g, 'DINOSOR RASE', 0, 10.2, 0, 2.05, { crayons: FIVE, w: 3.8 })
+            const two = title.length > 1,
+              size = Math.min(two ? 1.4 : 2.05, (1.6 * L) / Math.max(...title.map((t) => t.length)))
+            title.forEach((t, i) => write(g, t, 0, two ? 11.4 - i * 1.65 : 10.2, 0, size, { crayons: FIVE, w: 1.86 * size }))
             write(g, 'START', -5.6, 8.5, 0, 1.15, { crayons: RED, w: 2.6 })
             write(g, 'BY ME', 5.8, 8.6, 0, 1, { crayons: PURPLE, w: 2.4 })
           })

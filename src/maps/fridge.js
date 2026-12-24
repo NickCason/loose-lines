@@ -12,6 +12,7 @@ import { icecream, middle } from './fridge/middle.js'
 import { sky } from './fridge/sky.js'
 import { door } from './fridge/door.js'
 import { FIGURES, people, PUPPET } from './fridge/folk.js'
+import { CRAYON } from '../weather/presets.js'
 
 export default {
   id: 'fridge',
@@ -100,6 +101,8 @@ export default {
   height,
   surface,
   movers: MOVERS,
+  // the same drawing on another day: src/weather/moods.js
+  moods: { glitter: CRAYON.glitter },
   figures: FIGURES,
   puppet: PUPPET,
   person: 'wheee',

@@ -50,6 +50,7 @@ const still = {
   edge: 0,
   chain: 1
 }
+const CHAINS = [1, 3, 9]
 const hand = { ...still },
   s = { ...still }
 let small = null,
@@ -59,7 +60,7 @@ let small = null,
   done = 0,
   running = false,
   last = 0,
-  rich = false
+  chain = 0
 
 const pull = (t) => {
   const g = Math.min(4, (t / 1.7) | 0),
@@ -151,6 +152,23 @@ const DRIVES = {
       )
       return { rpm: 0.3, throttle: 0.2, speed: 15 }
     }
+  ],
+  'Two players: left, then right, then both': [
+    12,
+    (t, at) => {
+      const mine = line(t, 0, 0, 0.5, 1, 3.5, 1, 4, 0, 7.5, 0, 8, 1),
+        yours = line(t, 3.5, 0, 4, 1)
+      a.second(1 / 60, {
+        ...still,
+        ...pull(t % 6.8),
+        throttle: yours,
+        load: yours * 2 - 1,
+        slip: line(t, 9, 0, 9.6, 0.6, 11, 0.6, 12, 0),
+        drift: 0.5
+      })
+      if (at(8.5)) a.horn(1)
+      return { ...pull(t % 5.1), throttle: mine, load: mine * 2 - 1 }
+    }
   ]
 }
 const house = () => {
@@ -181,7 +199,8 @@ async function lap(id) {
   const T = await fetch(`../../tools/audio/lap-${id}.json`)
     .then((r) => r.json())
     .catch(() => null)
-  if (!T) return now('The lap is not here. Make it with: node tools/audio/race.mjs ' + id + ' 48 tools/audio/lap-' + id + '.json 1 20')
+  if (!T) return now(`The lap is not here. Make it with: node tools/audio/race.mjs ${id} tools/audio/lap-${id}.json --only last --keep 10`)
+  a.underfoot = T.underfoot
   let k = 0
   const rv = Array.from({ length: 5 }, () => ({}))
   await a.music(T.music)
@@ -231,6 +250,8 @@ async function lap(id) {
   )
 }
 
+const LAMPS = [...document.querySelectorAll('#lamp i')],
+  COUNT = document.querySelector('#lamp span')
 const fired = new Set()
 let gear = 1
 function start([secs, f], name, after) {
@@ -246,6 +267,7 @@ function start([secs, f], name, after) {
 function stop() {
   script = null
   a.rivals([])
+  a.second(0, null)
   a.gold(false)
   over?.()
   over = null
@@ -275,8 +297,14 @@ function frame(ms) {
     s.load = hand.throttle > 0.02 ? hand.throttle : hand.rpm > 0.1 ? -1 : 0
     if (!running) s.timeScale = 0
   }
-  if (rich) s.chain = 9
+  if (chain) s.chain = CHAINS[chain]
   a.update(dt, s)
+  for (const k in goes) if (goes[k]) a.loop(k, goes[k])
+  const b = a.beat()
+  LAMPS.forEach((l, i) => {
+    l.style.opacity = b.live && b.beat % 4 === i ? 0.08 + 0.92 * (1 - b.phase) ** 2 : 0.08
+  })
+  COUNT.textContent = b.live ? `bar ${b.bar + 1}, ${b.bpm.toFixed(0)} to the minute` : ''
 }
 
 $('wake').onclick = async () => {
@@ -295,7 +323,12 @@ $('wake').onclick = async () => {
 for (const [id, name] of [
   ['porto', 'Porto Storto'],
   ['sumi', 'Sumi Pass'],
-  ['works', 'The Works']
+  ['works', 'The Works'],
+  ['blackout', 'Blackout'],
+  ['margins', 'The Margins'],
+  ['quiet', 'The Quiet Planet'],
+  ['issue', 'Issue No. 1'],
+  ['fridge', 'The fridge door']
 ])
   button('laps', name, () => lap(id))
 button('laps', 'Stop', () => {
@@ -409,6 +442,134 @@ for (const [k, text] of Object.entries({
   lala: 'someone colouring in'
 }))
   button('things', `${text} (${k})`, () => a.hit(k, 1, 0))
+const MORE = {
+  giants: {
+    waking: 'something is waking',
+    stomp: 'a footstep',
+    roarbig: 'the dragon',
+    wingbeat: 'its wings',
+    whale: 'the whale in the sand',
+    snail: 'the snail',
+    machine: 'the walking machine'
+  },
+  tools: {
+    rattle: 'a tool arrives',
+    tap: 'it waits for its moment',
+    rub: 'eraser',
+    scratch: 'a ramp is drawn',
+    slap: 'ruler',
+    splat: 'ink bomb',
+    tape: 'sticky tape',
+    snap: 'it lets go',
+    fold: 'the paper folds itself',
+    unfold: 'and is a car again'
+  },
+  weather: { thunder: 'thunder, a long way off', whistle: 'a firework goes up', fireworks: 'and bursts' },
+  city: {
+    neon: 'a neon tube',
+    power: 'the whole block comes back',
+    plug: 'a plug as big as a house',
+    fuse: 'the fuse',
+    slurp: 'noodles',
+    tram: 'the tram',
+    zap: 'an arc',
+    horn: 'somebody else hoots',
+    toot: 'one note, in tune'
+  },
+  book: {
+    trumpet: 'a herald',
+    lute: 'a lute',
+    monk: 'a monk',
+    quill: 'a quill',
+    organ: 'a cat plays the organ',
+    geese: 'the class',
+    trebuchet: 'the trebuchet',
+    leaf: 'gold leaf'
+  },
+  planet: { tread: 'the city takes a step', topple: 'fifteen needles' },
+  dragon: {
+    inkrush: 'it goes by',
+    snore: 'the mountain is asleep',
+    croak: 'the toad',
+    gasp: 'ha..',
+    gasp2: 'haa..',
+    sneeze: 'TCHOO',
+    timber: 'the gate',
+    squeeze: 'tighter and tighter',
+    inkup: 'back into the seal',
+    seal: 'the seal'
+  },
+  compasses: {
+    siren: 'the alarm',
+    cork: 'the needle comes out',
+    pierce: 'and goes in',
+    lead: 'a thick line',
+    cutout: 'a disc of paper falls',
+    sproing: 'the crane',
+    squeak: 'the hinge',
+    clank: 'one step'
+  },
+  cat: {
+    miao: 'it is awake',
+    swish: 'a paw',
+    chatter: 'ek-ek-ek',
+    spit: 'cross, and wet',
+    tiles: 'the roof',
+    crack: 'the point of the pencil',
+    campanile: 'the bell tower',
+    boing: 'an awning'
+  },
+  comic: {
+    pow: 'POW',
+    cape: 'a cape',
+    burst: 'through the page',
+    press: 'the printing press',
+    type: 'a caption',
+    hat: 'the lair gets up',
+    turnpage: 'he turns the page',
+    clatter: 'suits of armour',
+    coins: 'the piggy bank',
+    shush: 'a marble bust',
+    peep: 'an egg'
+  },
+  museum: {
+    doze: 'the guard',
+    lamps: 'the big lights',
+    pendulum: 'the pendulum',
+    dominoes: 'dominoes',
+    dive: 'into a painting',
+    emerge: 'and out again'
+  }
+}
+for (const where in MORE)
+  for (const [k, text] of Object.entries(MORE[where])) button(where, `${text} (${k})`, () => a.hit(k, 1, (Math.random() - 0.5) * 0.6))
+button('city', 'the horn (press it again and again)', () => a.horn())
+// as in the game: the brush is pressed on the page at the same moment
+for (const [text, k] of [
+  ['a small one', 0.18],
+  ['a good one', 0.5],
+  ['the best chain of the evening', 1]
+])
+  button('reward', `${text} (flood)`, () => {
+    a.ui('bank')
+    a.hit('flood', k)
+  })
+const goes = {}
+for (const [k, text] of [
+  ['rain', 'Rain on paper'],
+  ['hiss', 'A wet road'],
+  ['wind', 'Wind'],
+  ['drip', 'Gutters, afterwards'],
+  ['crickets', 'Crickets'],
+  ['glitter', 'Glitter'],
+  ['glide', 'Paper wings'],
+  ['polisher', 'The floor polisher'],
+  ['snow', 'Snow'],
+  ['hall', 'A large hall']
+])
+  slider('goeson', text, 0, (x) => {
+    goes[k] = x
+  })
 for (const n of [
   'tick',
   'select',
@@ -416,6 +577,7 @@ for (const n of [
   'page',
   'flip',
   'stamp',
+  'bank',
   'cap',
   'sharpen',
   'undo',
@@ -436,7 +598,17 @@ button('ui', 'word: the chain grows (press again and again)', () => {
   a.word(mult)
 })
 
-const tunes = { menu: 'Menu café', porto: 'Porto Storto', sumi: 'Sumi Pass', works: 'The Works', fridge: 'The fridge door' },
+const tunes = {
+    gallery: 'The Gallery',
+    porto: 'Porto Storto',
+    sumi: 'Sumi Pass',
+    works: 'The Works',
+    blackout: 'Blackout',
+    margins: 'The Margins',
+    quiet: 'The Quiet Planet',
+    issue: 'Issue No. 1',
+    fridge: 'The fridge door'
+  },
   all = {}
 const light = (id) => {
   for (const k in all) all[k].classList.toggle('on', k === id)
@@ -470,10 +642,10 @@ $('small').onclick = (e) => {
   a.out.disconnect()
   a.out.connect(on ? small[0] : c.destination)
 }
-$('rich').onclick = (e) => {
-  rich = !rich
-  e.target.classList.toggle('on', rich)
-  e.target.setAttribute('aria-pressed', rich)
+$('chain').onclick = (e) => {
+  chain = (chain + 1) % CHAINS.length
+  e.target.classList.toggle('on', chain > 0)
+  e.target.textContent = 'Chain ×' + CHAINS[chain]
 }
 slider('mix', 'Intensity', 0.6, (x) => a.setIntensity(x))
 for (const [k, text, v] of [

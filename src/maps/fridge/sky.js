@@ -5,10 +5,10 @@ import { cloud } from './hot.js'
 import { BLACK, BLINK, BLUE, FLOAT, GREEN, loop, ORANGE, PURPLE, RED, SWIM, wax, wrap } from './hand.js'
 const TAU = Math.PI * 2
 
-export function sky(w) {
+export function sky(w, s = START) {
   const g = w.s,
     r = w.r,
-    p = w.road.at(START, 0, {}),
+    p = w.road.at(s, 0, {}),
     far = (az, el, d, fn) => {
       const x = p.x + Math.sin(az) * d * Math.cos(el),
         z = p.z + Math.cos(az) * d * Math.cos(el),

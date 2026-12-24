@@ -1,7 +1,7 @@
 // Where everything stands. s = metres along the road; side +1 is the sea side on the quay, the outside of the church square, the inside of the market hairpin.
 import { rng, TAU } from '../../core/math.js'
 import { acrossWashing, bunting, buttress, house, overpass, row, shack, style, startAgain } from './houses.js'
-import { dir, aqueduct, bigFish, campanile, cat, church, festa, fountain, gate, hall, lighthouse, moka, mole } from './marks.js'
+import { dir, aqueduct, bigFish, campanile, church, festa, fountain, gate, hall, lighthouse, moka, mole } from './marks.js'
 import {
   agave,
   amphora,
@@ -39,6 +39,10 @@ import {
   boatsAgain
 } from './props.js'
 import { frame, rect } from './parts.js'
+import { cat, looseRoof } from './cat.js'
+import { NAP } from './hunt.js'
+import { plan } from './plan.js'
+import { roofway } from './roofs.js'
 import { QUAY, SEA, shore, START } from './land.js'
 import { people } from './folk.js'
 import { cantiere, ceramiche, doll, forno, watcher } from './shops.js'
@@ -102,6 +106,7 @@ export function build(w) {
     w.stand(x, z, yaw, fn, o)
     return true
   }
+  const later = [] // what has to wait until every house has its roof
   // ---- the quay: wall, boats, the mole and its pencil
   r = own(1)
   for (let x = -152, i = 0; x < 98; x += 25, i++)
@@ -123,11 +128,10 @@ export function build(w) {
   w.wall({ x: -27, z: QUAY + 0.4, w: 250, d: 1, yaw: 0 })
   mole(w, r, [
     [97, -13],
-    [118, -30],
-    [140, -56],
-    [158, -84]
+    [111, -26],
+    [115, -46]
   ])
-  lighthouse(w, r, 169, -100, Math.atan2(-245, 95))
+  const faro = lighthouse(w, r, 115, -57, Math.atan2(-155, 57), 1.1)
   const berth = [],
     masts = []
   for (let x = -142, i = 0; x < 64; i++) {
@@ -148,13 +152,13 @@ export function build(w) {
       }
     )
     berth.push([x + (across ? L * 0.2 : L / 2), z])
-    x += across ? L * 0.4 + r.range(3, 6) : L + r.range(2, 5)
+    x += across ? L * 0.4 + r.range(3.4, 6.6) : L + r.range(2.4, 5.6)
   }
   for (const [x, z, L] of [
     [-96, -46, 9],
     [18, -40, 8],
     [70, -52, 9.5],
-    [104, -74, 7]
+    [58, -86, 7]
   ])
     g.at(x, SEA - 0.12, z, r() * TAU, () => boat(g, r, L, { mast: true, nets: false }))
   for (const [x, z] of berth)
@@ -313,7 +317,8 @@ export function build(w) {
       })
       bunting(g, r, [a + 0.2, 7.6, 0], [-b, 7.9, r.range(-2, 2)], 0, 1.1)
     })
-  for (const s of [240, 250, 260, 270, 280]) put(s, 1, 1.3, 1.3, () => board(g, r, '', { arrow: '←', w: 3, h: 1 }))
+  // seen from the road, the way it goes is to the right of whatever stands on its left, and the other way round
+  for (const s of [240, 250, 260, 270, 280]) put(s, 1, 1.3, 1.3, () => board(g, r, '', { arrow: '→', w: 3, h: 1 }))
   row(w, r, 232, 296, -1, 13, () => style(r, { floors: 3, ground: ['arch', 'shop', 'arch'], balc: [1], W: r.pick([6, 7.4]), chim: 1 }))
   for (let i = 0; i < 9; i++)
     put(232 + i * 6.6, -1, i % 2 ? 1 : 4.2, 1.7, () => {
@@ -358,6 +363,10 @@ export function build(w) {
   {
     const y = -2.72,
       c = [107, 2]
+    let home
+    const beds = [],
+      scenes = {},
+      wakes = { x: 92, z: 12, r: 36, speed: 11, again: 13, unless: 'sveglia', sound: 'meow', pop: 'MIAO?', score: 40 }
     w.take(107.5, 6, 9)
     w.stand(c[0], c[1], y, () => {
       const A = style(r, {
@@ -366,7 +375,7 @@ export function build(w) {
           floors: 3,
           bays: 3,
           col: 'ochre',
-          roof: 'flat',
+          roof: 'none',
           bare: true,
           vine: false,
           ground: ['arch', 'arch', 'arch'],
@@ -384,7 +393,7 @@ export function build(w) {
           floors: 3,
           bays: 3,
           col: 'rose',
-          roof: 'flat',
+          roof: 'none',
           bare: true,
           vine: false,
           ground: ['shop', 'door', 'shop'],
@@ -401,10 +410,20 @@ export function build(w) {
       let h
       g.at(-4.8, 0, 0, 0, () => {
         h = house(g, r, { ...A, bare: true })
+        looseRoof(w, r, { x: 0.6, y: h.H, w: 9.4, d: 7.2, col: 'ochre', on: h.on, p: { after: 1.95 } })
+        beds.push(...h.top)
       })
-      g.at(3.9, 0, 0, 0, () => house(g, r, { ...B, bare: true }))
-      g.at({ x: 0.6, y: h.H + 0.3, z: -3.4, scale: 1.5 }, () => cat(w, g, r, h.on, { x: 92, z: 12, r: 36, speed: 11, again: 13 }))
+      g.at(3.9, 0, 0, 0, () => {
+        const q = house(g, r, { ...B, bare: true })
+        looseRoof(w, r, { x: -0.5, y: q.H, w: 7.6, d: 7, col: 'rose', on: q.on, p: { after: 1.75 } })
+        beds.push(q.on)
+      })
+      const [x, y1, z] = g.xf([0.6, h.H + 0.3, -3.4])
+      home = { x, y: y1, z, yaw: y + Math.PI / 2, on: beds, floor: w.ground(x, z) + 0.3 }
     })
+    cat(w, { ...NAP, ...home }, 'cat', { home, scenes })
+    w.cue('gatto', wakes)
+    later.push(() => Object.assign(scenes, plan(w, own('plan'), { home, faro, joint, arch: 12.6 })))
   }
   // ---- the alleys, climbing
   r = own(6)
@@ -426,18 +445,7 @@ export function build(w) {
       ...lane(300, 369.4, -1, 2.3, {}, { 0: { floors: 4, W: 6.4, mural: 'GAZZOSA|STORTA|FA BENE' } }),
       ...lane(378.1, 428, -1, 2.3)
     ],
-    up2 = lane(
-      296,
-      424,
-      1,
-      2.3,
-      {},
-      {
-        0: { floors: 4, W: 6.2, mural: 'CIRCO|UN SOLO|LEONE', wall: -1 },
-        4: { W: 7.2, bays: 3, floors: 3, special: casement(w, 1, 1, 'rug', { ...spotOn(w, 308), r: 9, speed: 9, again: 12 }), balc: [2] },
-        10: { W: 6.4, bays: 2, floors: 3, special: casement(w, 1, 0, 'water', { ...spotOn(w, 352), r: 9, speed: 9, again: 12 }), balc: [2] }
-      }
-    ),
+    up2 = [...roofway(w, own('roofs')), ...lane(370, 424, 1, 2.3)],
     on = (L, s) => L.reduce((a, h) => (Math.abs(h.s - s) < Math.abs(a.s - s) ? h : a), L[0] || { s: 0, on: 0 }).on
   overpass(w, r, 354, { sign: 'SENSO UNICO, FORSE', on: on(up1, 354), col: 'ochre' })
   buttress(w, r, 384, 5.8, 'cream', on(up2, 384))
@@ -456,7 +464,7 @@ export function build(w) {
   r = own(7)
   church(w, r, 85, 236, Math.PI + 0.06)
   w.take(85, 249, 15)
-  campanile(w, r, 113, 238, Math.PI - 0.12, [-4.2, 4.6])
+  const joint = campanile(w, r, 113, 238, Math.PI - 0.12, [-4.2, 4.6])
   w.take(113, 238, 6)
   fountain(w, r, 91, 189.5)
   w.take(91, 189.5, 5.6)
@@ -520,8 +528,8 @@ export function build(w) {
       parasol(g, r, r.pick(['red', 'blue', 'orange']))
       table(g, r)
     })
-  put(462, 1, 1.4, 1.2, () => board(g, r, '', { arrow: '←', w: 3 }))
-  put(486, 1, 1.6, 1.2, () => board(g, r, '', { arrow: '←', w: 3 }))
+  put(462, 1, 1.4, 1.2, () => board(g, r, '', { arrow: '→', w: 3 }))
+  put(486, 1, 1.6, 1.2, () => board(g, r, '', { arrow: '→', w: 3 }))
   // ---- down again: the lane, the covered market, the belvedere
   r = own(8)
   const dn1 = [...lane(520, 561.9, -1, 2.5, { floors: 3 }), ...lane(573.3, 590, -1, 2.5, { floors: 4 })],
@@ -596,7 +604,7 @@ export function build(w) {
     { W: 5.4, floors: 5, col: 'rose', roof: 'eave', ground: ['shop', 'door'], balc: [2, 3] }
   ]
   row(w, r, 619, 643, -1, 3.6, (i) => style(r, { ...RING[i % 3], D: 6, deep: 5 }))
-  for (const q of [598, 607, 616, 625]) put(q, -1, 0.8, 1.1, () => board(g, r, '', { arrow: '→', w: 2.6, h: 1, hp: 2 }))
+  for (const q of [598, 607, 616, 625]) put(q, -1, 0.8, 1.1, () => board(g, r, '', { arrow: '←', w: 2.6, h: 1, hp: 2 }))
   for (let q = 590; q < 640; q += 5.2)
     put(q, -1, 4.6, 1.7, () => {
       parasol(g, r, r.pick(['yellow', 'red', 'blue']), 'white', 1.15)
@@ -688,7 +696,7 @@ export function build(w) {
       )
     })
   wall(656, 716, 1, 1.4, 1.1, 'pink')
-  for (let q = 658; q < 716; q += 4.6)
+  for (let q = 658; q < 716; q += 5.8)
     put(q, 1, 2.8, 1.2, () => citrus(g, r, r.range(3, 4), false, ((q * 10) | 0) % 2 ? 'orange' : 'yellow', true))
   wall(716, 800, 1, 1.8, 1.3)
   wall(722, 830, -1, 1.8, 0.7, 'cream2')
@@ -701,7 +709,7 @@ export function build(w) {
       k < 0.5 ? cypress(g, r, r.range(7, 13)) : k < 0.8 ? olive(g, r, r.range(3.4, 5)) : bush(g, r, 1.5, 'bloom', 7)
     )
   }
-  for (let s = 722; s < 975; s += r.range(4.5, 7.5)) {
+  for (let s = 722; s < 975; s += r.range(5, 8.4)) {
     const k = r()
     put(s, -1, 2.8, 1.2, () =>
       k < 0.45
@@ -964,7 +972,7 @@ export function build(w) {
       { sink: 0.5 }
     )
   }
-  for (let i = 0; i < 104; i++) {
+  for (let i = 0; i < 80; i++) {
     const x = r.range(-240, 236),
       z = r.range(20, 292),
       k = r()
@@ -1073,7 +1081,6 @@ export function build(w) {
   // ---- fields: furrows and vines, only lines, for the hill road and for the page seen from above
   for (const [x, z, a, W, D, gap] of [
     [-172, 128, 0.35, 46, 30, 2.6],
-    [-124, 146, -0.2, 40, 44, 3],
     [-150, 178, 1.2, 34, 30, 2.4],
     [-76, 150, 0.5, 44, 34, 3.2],
     [-88, 118, 1.35, 30, 36, 2.6],
@@ -1093,6 +1100,53 @@ export function build(w) {
       if (p.length > 2) g.path(p, { w: 1.5, rank: 0, over: 0, wob: 1.4 })
       if (((k * 10) | 0) % 3 === 0) for (const e of p) g.line(e, [e[0] + 0.1, e[1] + 0.9, e[2]], { w: 1.6, rank: 1 })
     }
+  // one was ploughed by somebody who had seen the cat; it makes sense from the air
+  {
+    const at = (u, v) => [-124 - v, w.ground(-124 - v, 146 + u) + 0.12, 146 + u], // on the finished drawing the way the race starts is up
+      furrow = (P, o = {}) => {
+        for (const q of [0, 1.1])
+          g.path(
+            P.map(([u, v], i) => at(u + q * (i % 2 ? 0.5 : 0.6), v + q)),
+            { w: 2.2, rank: 0, over: 0, wob: 1.4, ...o }
+          )
+      },
+      arc = (x, z, a, b, t0, t1, n) =>
+        [...Array(n + 1).keys()].map((i) => {
+          const t = t0 + ((t1 - t0) * i) / n
+          return [x + Math.cos(t) * a, z + Math.sin(t) * b]
+        })
+    furrow(arc(0, 3, 19, 15, -0.75, Math.PI + 0.75, 20))
+    for (const q of [-1, 1]) {
+      furrow([
+        [q * 14, -7.5],
+        [q * 15.5, -20],
+        [q * 5, -11.6]
+      ])
+      furrow(arc(q * 7.4, 0, 3.6, 3.4, 0, TAU, 10))
+      furrow(arc(q * 7.4, 0, 1.1, 2.4, 0, TAU, 6))
+      furrow(arc(q * 2.6, 8, 2.6, 2.6, 0, Math.PI, 6))
+      for (const k of [0, 1, 2])
+        furrow([
+          [q * 8, 7 + k * 1.8],
+          [q * 24, 4.5 + k * 4.4]
+        ])
+    }
+    furrow([
+      [-5, -11.6],
+      [5, -11.6]
+    ])
+    for (const k of [-1, 0, 1])
+      furrow([
+        [k * 3.2, -11],
+        [k * 2.6, -5.5]
+      ])
+    furrow([
+      [-1.6, 5.4],
+      [1.6, 5.4],
+      [0, 7.8],
+      [-1.6, 5.4]
+    ])
+  }
   // ---- far away
   r = own(15)
   g.far(() => {
@@ -1191,6 +1245,7 @@ export function build(w) {
     [1096, -7, () => crate(g, r, 'sky', 'fish')]
   ])
     w.onRoad(s, d, f, { yaw: r() * 6 })
+  for (const f of later) f()
   // ---- edges of the world
   r = own(17)
   w.wall({ x: -253, z: 170, w: 2, d: 190, yaw: 0 })

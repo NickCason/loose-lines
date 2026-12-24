@@ -394,6 +394,7 @@ function cell(g, r, o, f, b, x, bw, y, h) {
     })
 }
 function roof(g, r, o, H, on) {
+  if (o.roof === 'none') return
   const { W, D, bays, col } = o,
     bw = W / bays,
     h = o.rh,
@@ -765,7 +766,8 @@ export function house(g, r, o) {
   const { W, D, floors: n, gh, fh, bays } = o,
     bw = W / bays,
     H = gh + (n - 1) * fh,
-    below = []
+    below = [],
+    under = []
   let ridge = []
   g.wonk({ h: H, lean: o.lean, bulge: o.bulge, taper: o.taper, twist: o.twist }, () => {
     for (let f = 0; f < n; f++)
@@ -773,6 +775,7 @@ export function house(g, r, o) {
         const x = -W / 2 + (b + 0.5) * bw,
           y = f ? gh + (f - 1) * fh : 0,
           h = f ? fh : gh
+        under[b] = below[b]
         below[b] = g.object(
           {
             kind: 'stone',
@@ -801,7 +804,7 @@ export function house(g, r, o) {
     extras(g, r, o, H, below)
     if (o.stair) stairs(g, r, o.stair * W * 0.45, -o.stair * W * 0.4, gh, 1.15, below[o.stair > 0 ? 0 : bays - 1])
   })
-  return { H, ridge, top: below, on: below[bays >> 1], W, D }
+  return { H, ridge, top: below, under, on: below[bays >> 1], W, D, col: o.col }
 }
 const ADS = [
   'PERSO|GATTO|ENORME',

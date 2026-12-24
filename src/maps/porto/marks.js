@@ -3,6 +3,7 @@ import { TAU } from '../../core/math.js'
 import { arc, door, frame, pane, rect, tiles } from './parts.js'
 import { SEA } from './land.js'
 const ONE = { shard: 9 },
+  X = [1, 0, 0],
   ring = (n, R, a0 = 0) =>
     [...Array(n).keys()].map((i) => {
       const a = a0 + (i / n) * TAU
@@ -24,16 +25,54 @@ export const disc = (g, x, y, z, R, c, n = 6) => {
   g.face(P, c, { shard: 99, both: true })
 }
 
-export function lighthouse(w, r, x, z, yaw) {
-  w.s.at({ x, y: SEA, z, yaw, scale: 1.55 }, (g) =>
-    g.far(() =>
-      g.object({ kind: 'wood', hp: Infinity, solid: false, name: 'FARO' }, () =>
-        g.tone(-0.27, () =>
-          g.wonk({ h: 50, lean: [-6, 2], twist: 0.12, taper: -0.06 }, () => {
-            const R = 5,
-              top = 43,
-              bands = 7,
-              V = ring(6, R, Math.PI / 6)
+/**
+ * A lighthouse that is a pencil. Its shaft, its point and its light are three things: on the last lap the point comes off (hunt.js).
+ * Returns where things are: foot, neck (middle of the end of the shaft), tip, and middle(h), the middle of the shaft h metres up; and two things for plan.js to fill in: about which axis it sways, and where the point lands.
+ */
+export function lighthouse(w, r, x, z, yaw, scale) {
+  const g = w.s,
+    R = 5,
+    top = 43,
+    bands = 7,
+    V = ring(6, R, Math.PI / 6),
+    bent = { h: 50, lean: [-6, 2], twist: 0.12, taper: -0.06 },
+    part = (name, fn) => g.object({ kind: 'wood', hp: Infinity, solid: false, moving: true, name, detail: 0 }, fn),
+    /** The core of the pencil, as you see it where it has broken. */
+    broken = (y, up) => {
+      const P = V.map(([a, b]) => [a * 0.99, y, b * 0.99])
+      g.face(up ? P : P.reverse(), 'plank', { shard: 3 })
+      for (const [q, c] of [
+        [1.5, 'iron'],
+        [0.7, 'dark']
+      ]) {
+        const D = ring(9, q).map(([a, b]) => [a, y + (up ? 0.05 : -0.05) * (q > 1 ? 1 : 1.6), b])
+        g.face(up ? D : D.reverse(), c, { shard: 9 })
+      }
+      for (let i = 0; i < 9; i++) {
+        const a = r() * TAU,
+          k = r.range(1.7, 2.6),
+          m = r.range(3, 4.4),
+          h = y + (up ? 0.06 : -0.06)
+        g.line([Math.sin(a) * k, h, Math.cos(a) * k], [Math.sin(a + 0.1) * m, h, Math.cos(a + 0.1) * m], { w: 1.6, rank: 0 })
+      }
+    },
+    out = w.s.at({ x, y: SEA, z, yaw, scale }, () =>
+      g.wonk(bent, () => {
+        const here = g.T,
+          foot = [x, SEA, z],
+          neck = g.xf([0, top, 0]),
+          tip = g.xf([0, top + 17.4, 0]),
+          sway = { n: [1, 0, 0] },
+          middle = (h) => {
+            const now = g.T
+            g.T = here
+            const p = g.xf([0, h / scale, 0])
+            g.T = now
+            return p
+          },
+          lands = { neck, tip, end: neck, lead: tip, high: 30 }
+        g.tone(-0.27, () => {
+          const shaft = part('FARO', () => {
             for (let k = 0; k < 6; k++) {
               const a = V[k],
                 b = V[(k + 1) % 6]
@@ -45,35 +84,8 @@ export function lighthouse(w, r, x, z, yaw) {
                 g.line([a[0], y1, a[1]], [b[0], y1, b[1]], { w: 1.4, rank: 0 })
               }
               g.line([a[0], -1, a[1]], [a[0], top, a[1]], { w: 2.4, rank: 0, dbl: 0.9 })
-              const P = [[b[0], top, b[1]]],
-                n = 6
-              for (let i = 0; i <= n; i++) {
-                const t = i / n,
-                  m = 1 - (2 * t - 1) ** 2
-                P.push([b[0] + (a[0] - b[0]) * t, top + 0.3 + m * 3.2, b[1] + (a[1] - b[1]) * t])
-              }
-              P.push([a[0], top, a[1]])
-              g.face(P.reverse(), 'red', { shard: 4 })
-              g.path(P, { w: 1.8, rank: 0 })
             }
-            g.lathe(
-              [
-                [R * 0.99, top],
-                [R * 0.62, top + 5.6],
-                [1.15, top + 12.4]
-              ],
-              'plank',
-              { seg: 14, rings: [2], sides: 9, pen: { w: 1.1, rank: 0 }, tone: -0.05 }
-            )
-            g.lathe(
-              [
-                [1.15, top + 12.4],
-                [0.75, top + 14.6],
-                [0, top + 17.4]
-              ],
-              'iron',
-              { seg: 8, rings: [], sides: 4 }
-            )
+            broken(top, true)
             for (const [y, q] of [
               [12, 1],
               [24, -1],
@@ -102,6 +114,63 @@ export function lighthouse(w, r, x, z, yaw) {
             g.at({ x: 0.95, y: 5.4, z: R * 0.866 + 0.12, roll: Math.PI / 2 }, () =>
               g.text('2B O NON 2B', 0, -0.4, 0, 2.7, { align: 'l', w: 3.2, rank: 0, dbl: 0.5 })
             )
+          })
+          w.mover(shaft, 'shaft', { pivot: foot, always: true, p: sway })
+        })
+        const point = part('PUNTA', () => {
+          g.tone(-0.27, () => {
+            for (let k = 0; k < 6; k++) {
+              const a = V[k],
+                b = V[(k + 1) % 6],
+                P = [[b[0], top, b[1]]],
+                n = 6
+              for (let i = 0; i <= n; i++) {
+                const t = i / n,
+                  m = 1 - (2 * t - 1) ** 2
+                P.push([b[0] + (a[0] - b[0]) * t, top + 0.1 + m * 2, b[1] + (a[1] - b[1]) * t])
+              }
+              P.push([a[0], top, a[1]])
+              g.face(P.reverse(), 'red', { shard: 4 })
+              g.path(P, { w: 1.8, rank: 0 })
+            }
+            // sharpened: a cone, but where the six flat sides are nearer to the middle than the cone, the paint is still there
+            const cone = (y) => (y < 5.6 ? R - (y / 5.6) * R * 0.36 : R * 0.64 - ((y - 5.6) / 6.8) * (R * 0.64 - 1.3)),
+              side = (a) => (R * 0.866) / Math.cos(((a + TAU / 12) % (TAU / 6)) - TAU / 12)
+            g.sheet(
+              (u, v) => {
+                const a = u * TAU,
+                  y = v * 5.6,
+                  q = Math.min(cone(y), side(a) - 0.03)
+                return [Math.sin(a) * q, top + y, Math.cos(a) * q]
+              },
+              24,
+              3,
+              'plank',
+              { both: false, lu: [], lv: [], tone: -0.05 }
+            )
+            g.lathe(
+              [
+                [cone(5.6), top + 5.6],
+                [1.3, top + 12.4]
+              ],
+              'plank',
+              { seg: 14, rings: [1], sides: 9, pen: { w: 1.3, rank: 0 }, tone: -0.05 }
+            )
+            g.lathe(
+              [
+                [1.3, top + 12.4],
+                [0.85, top + 14.6],
+                [0, top + 17.4]
+              ],
+              'iron',
+              { seg: 8, rings: [0], sides: 4, tone: 0.3, pen: { w: 2.4, rank: 0 } }
+            )
+            broken(top, false)
+          })
+        })
+        w.mover(point, 'point', { pivot: neck, always: true, p: lands })
+        const c = [0, top + 15, 0],
+          light = part('FASCIO', () => {
             for (let i = 0; i < 9; i++) {
               const a = (i / 9) * TAU + 0.2,
                 q = 3.2 + r() * 0.8,
@@ -112,37 +181,32 @@ export function lighthouse(w, r, x, z, yaw) {
                 rank: 0
               })
             }
-            const c = [0, top + 15, 0]
-            w.mover(
-              g.object({ kind: 'paper', moving: true, solid: false, hp: Infinity, name: 'FASCIO' }, () => {
-                for (const q of [1, -1]) {
-                  g.face(
-                    [
-                      [q * 2.6, c[1], -0.3],
-                      [q * 66, c[1] - 7, -4.6],
-                      [q * 66, c[1] - 7, 4.6],
-                      [q * 2.6, c[1], 0.3]
-                    ],
-                    0xfff0b0,
-                    { shard: 90, both: true, tone: -0.3 }
-                  )
-                  for (let k = -2; k <= 2; k++)
-                    g.line([q * 2.6, c[1] + 0.1, k * 0.12], [q * (62 + r() * 8), c[1] - 6.6, k * 2.1], {
-                      color: 3,
-                      w: 3,
-                      rank: 0,
-                      wob: 1.4
-                    })
-                }
-              }),
-              'beam',
-              { pivot: g.xf(c), always: true }
-            )
+            for (const q of [1, -1]) {
+              g.material('lamp', () =>
+                g.face(
+                  [
+                    [q * 2.6, c[1], -0.3],
+                    [q * 66, c[1] - 7, -4.6],
+                    [q * 66, c[1] - 7, 4.6],
+                    [q * 2.6, c[1], 0.3]
+                  ],
+                  0xfff0b0,
+                  { shard: 90, both: true, tone: -0.57 }
+                )
+              )
+              for (let k = -2; k <= 2; k++)
+                g.line([q * 2.6, c[1] + 0.1, k * 0.12], [q * (62 + r() * 8), c[1] - 6.6, k * 2.1], {
+                  color: 3,
+                  w: 3,
+                  rank: 0,
+                  wob: 1.4
+                })
+            }
           })
-        )
-      )
+        w.mover(light, 'beam', { pivot: g.xf(c), always: true })
+        return { foot, neck, tip, middle, sway, lands }
+      })
     )
-  )
   w.s.at(x, SEA + 0.05, z, 0, (g) =>
     g.object({ kind: 'stone', hp: Infinity, solid: false, name: 'ONDE' }, () => {
       for (let i = 0; i < 5; i++) {
@@ -161,6 +225,7 @@ export function lighthouse(w, r, x, z, yaw) {
       }
     })
   )
+  return out
 }
 /** The mole: a kinked stone causeway from a to b. */
 export function mole(w, r, pts) {
@@ -197,255 +262,6 @@ export function mole(w, r, pts) {
             )
     })
   }
-}
-/** An enormous cat, asleep, in parts: a belly that breathes, a head that comes up when you slide past, a tail with opinions. Origin: middle of its belly, on the roof. */
-export function cat(w, g, r, on, trigger, fur = 'fur') {
-  const S = { w: 2.6, rank: 1, over: 0, dbl: 0.3 },
-    E = (x, y, z, a, b, c, col, seg = 12) => g.blob(x, y, z, a, b, c, col, { seg, rough: 0.05, freq: 0.8 }),
-    N = 'IL GATTO DI NONNA PIA',
-    tabby = (cx, cy, cz, a, b, c, x, w0, f0, f1) => {
-      const k = Math.sqrt(Math.max(0.05, 1 - (x / a) ** 2)) * 1.012
-      g.sheet(
-        (u, v) => {
-          const f = f0 + (f1 - f0) * u,
-            q = w0 * Math.sin(Math.min(1, u * 1.08 + 0.06) * Math.PI) ** 0.6
-          return [cx + x + (v - 0.5) * q + 0.16 * Math.sin(u * 5 + x), cy + b * k * Math.cos(f), cz + c * k * Math.sin(f)]
-        },
-        7,
-        1,
-        'fur2',
-        { both: false, tone: 0.1, lu: [], lv: [0, 1], pen: { w: 1.5, rank: 2 } }
-      )
-    },
-    rings = (T, R, n) => {
-      for (let i = 0; i < n; i++) {
-        const m = (k) => T[i].map((v, j) => v + (T[i + 1][j] - v) * k),
-          q = (R[i] + R[i + 1]) * 0.525
-        g.tube([m(0.36), m(0.68)], q, 'fur2', { seg: 8, cap: false, lines: 0 })
-      }
-    },
-    part = (o, fn) =>
-      g.object({ kind: 'cloth', on, solid: false, name: N, detail: 0, moving: true, score: 200, ...o }, () => g.tone(-0.1, fn))
-  // belly and back
-  w.mover(
-    part({ score: 1000 }, () => {
-      E(0, 2.1, 0, 5.4, 2.7, 3, fur, 14)
-      E(-1.2, 1.3, 1.9, 3.4, 1.6, 1.9, 'cream', 9)
-      for (let i = 0; i < 6; i++) tabby(0, 2.1, 0, 5.4, 2.7, 3, -2.3 + i * 1.12, i % 2 ? 0.62 : 0.42, -0.75, i % 2 ? 1.2 : 0.95)
-    }),
-    'breathe',
-    { p: { k: 0.24, a: 0 }, trigger, range: 130 }
-  )
-  w.mover(
-    part({}, () => {
-      E(-4, 2.3, 0.5, 3.1, 2.9, 3, fur)
-      for (let i = 0; i < 4; i++) tabby(-4, 2.3, 0.5, 3.1, 2.9, 3, -2 + i * 1.15, 0.45, -0.4, 1.25)
-    }),
-    'breathe',
-    { p: { k: 0.13, a: -0.9 }, range: 130 }
-  )
-  // shoulder and paws lie still
-  part({ moving: false }, () => {
-    E(3.4, 1.9, 0.5, 2.8, 2.3, 2.6, fur)
-    g.tube(
-      [
-        [3.4, 0.9, 1.6],
-        [4.6, 0.55, 3.1],
-        [6.3, 0.45, 3.9]
-      ],
-      [0.85, 0.72, 0.66],
-      fur,
-      { seg: 7 }
-    )
-    E(6.7, 0.5, 4, 0.95, 0.62, 0.75, 'cream', 7)
-    g.tube(
-      [
-        [2, 0.9, 2],
-        [2.4, 0.5, 3.4],
-        [2.55, -0.8, 4],
-        [2.6, -2.2, 4.05]
-      ],
-      [0.85, 0.75, 0.62, 0.6],
-      fur,
-      { seg: 7 }
-    )
-    E(2.6, -2.7, 4.1, 0.75, 0.7, 0.62, 'cream', 7)
-    for (const x of [2.35, 2.62, 2.9]) g.line([x, -3.2, 4.62], [x, -2.75, 4.72], { w: 1.8, rank: 0 })
-    for (const x of [6.5, 6.85, 7.2]) g.line([x, 0.25, 4.72], [x, 0.6, 4.78], { w: 1.8, rank: 0 })
-    const T = [
-      [-6.3, 1.4, 0],
-      [-7.6, 0.8, 1.6],
-      [-6.9, 0.45, 3.3],
-      [-5.3, 0.2, 3.95],
-      [-5, -0.3, 4.1]
-    ]
-    g.tube(T, [0.9, 0.85, 0.8, 0.75, 0.72], fur, { seg: 8 })
-    rings(T, [0.9, 0.85, 0.8, 0.75, 0.72], 3)
-    g.path(
-      [
-        [-7.6, 0.55, 3.65],
-        [-6.9, 0.45, 4.08],
-        [-6.2, 0.55, 3.65]
-      ],
-      { ...S, w: 2.2 }
-    )
-  })
-  // the end of the tail hangs over the front and ticks
-  const T0 = [-5.05, 0, 4.05]
-  w.mover(
-    part({}, () => {
-      const T = [
-        [-5.1, 0.1, 4.0],
-        [-4.5, -1.4, 4.15],
-        [-4.7, -3.6, 4.15],
-        [-5.6, -4.7, 4.2],
-        [-6.6, -4.3, 4.2]
-      ]
-      g.tube(T, [0.75, 0.68, 0.62, 0.6, 0.5], fur, { seg: 8 })
-      rings(T, [0.75, 0.68, 0.62, 0.6, 0.5], 4)
-      for (const i of [1, 2, 3]) {
-        const p = T[i]
-        g.path(
-          [
-            [p[0] - 0.7, p[1] + 0.1, p[2] + 0.35],
-            [p[0], p[1], p[2] + 0.74],
-            [p[0] + 0.7, p[1] + 0.1, p[2] + 0.35]
-          ],
-          { ...S, w: 2.2 }
-        )
-      }
-    }),
-    'flick',
-    { pivot: g.xf(T0), p: { n: dir(g, T0, [0, 0, 1]) }, trigger }
-  )
-  // head: neck at its left end; it lifts about the line that runs front to back
-  const neck = [4.5, 1.7, 1],
-    P = { pivot: g.xf(neck), trigger: { ...trigger, sound: 'meow', pop: 'MIAO?', score: 40 } },
-    n = dir(g, neck, [0, 0, 1]),
-    inHead = (fn) => g.at({ x: 6.1, y: 2.3, z: 1.7, yaw: 0.28, roll: -0.1, scale: 1.12 }, fn)
-  w.mover(
-    part({ score: 300 }, () =>
-      inHead(() => {
-        E(0, 0, 0, 2.3, 1.85, 1.9, fur, 12)
-        for (const [x, q] of [
-          [-0.62, 0.3],
-          [0, 0.42],
-          [0.62, 0.3]
-        ])
-          tabby(0, 0, 0, 2.3, 1.85, 1.9, x, q, -0.9, 0.72)
-        E(0.1, -0.75, 1.05, 1.15, 0.75, 0.95, 'cream', 9)
-        for (const q of [-1, 1]) {
-          const a = [q * 1.95, 0.75, 0.15],
-            b = [q * 0.6, 1.6, 0.15],
-            t = [q * 1.75, 2.85, 0],
-            bk = [q * 1.25, 1.1, -0.7]
-          for (const F of q > 0
-            ? [
-                [b, a, t],
-                [a, bk, t],
-                [bk, b, t]
-              ]
-            : [
-                [a, b, t],
-                [bk, a, t],
-                [b, bk, t]
-              ])
-            g.face(F, fur, { shard: 2 })
-          g.path([a, t, b], { w: 2.6, rank: 0, dbl: 0.8 })
-          const m = (p, k) => p.map((v, i) => v + (t[i] - v) * k + (i === 2 ? 0.06 : 0))
-          g.face(q > 0 ? [m(b, 0.22), m(a, 0.22), m(t, 0)] : [m(a, 0.22), m(b, 0.22), m(t, 0)], 'rose', { shard: 9 })
-        }
-        for (const q of [-1, 1]) {
-          const p = []
-          for (let i = 0; i <= 5; i++) {
-            const a = i / 5
-            p.push([q * (0.5 + a * 0.95), 0.12 - Math.sin(a * Math.PI) * 0.3, 1.86 - a * 0.38])
-          }
-          g.path(p, { w: 3, rank: 0, over: 0 })
-          for (let i = 0; i < 3; i++)
-            g.path(
-              [
-                [q * 0.95, -0.55 - i * 0.14, 1.75],
-                [q * 2.3, -0.5 - i * 0.3, 2],
-                [q * 3.7, -0.25 - i * 0.55, 1.7]
-              ],
-              { w: 1.1, rank: 1 }
-            )
-          for (let i = 0; i < 3; i++) g.line([q * (1.75 + i * 0.1), 0.3 - i * 0.45, 1.1], [q * 2.25, 0.42 - i * 0.5, 0.5], { ...S, w: 2.4 })
-        }
-        g.face(
-          [
-            [-0.26, -0.28, 2.02],
-            [0, -0.55, 2.08],
-            [0.26, -0.28, 2.02]
-          ],
-          'pink',
-          { shard: 9 }
-        )
-        g.path(
-          [
-            [-0.28, -0.28, 2.04],
-            [0, -0.56, 2.1],
-            [0.28, -0.28, 2.04]
-          ],
-          { closed: true, w: 2, rank: 0 }
-        )
-        g.path(
-          [
-            [-0.62, -0.72, 1.95],
-            [-0.3, -0.95, 2.06],
-            [0, -0.6, 2.1],
-            [0.3, -0.95, 2.06],
-            [0.62, -0.72, 1.95]
-          ],
-          { w: 2.4, rank: 0 }
-        )
-        for (const x of [-0.55, 0, 0.55])
-          g.path(
-            [
-              [x, 1.72, 0.75],
-              [x * 0.85, 1.35, 1.35],
-              [x * 0.7, 0.85, 1.75]
-            ],
-            { ...S, w: 2.4 }
-          )
-      })
-    ),
-    'head',
-    { ...P, p: { n, turn: 0.75 } }
-  )
-  // one eye, kept inside the head until it is wanted
-  inHead(() => {
-    const e = [0.98, 0.1, 1.62],
-      f = dir(g, e, [0.32, 0.05, 1])
-    w.mover(
-      part({ score: 50 }, () =>
-        g.at({ x: e[0], y: e[1], z: e[2], yaw: 0.34 }, () => {
-          const O = (a, b, z, k = 12) => [...Array(k).keys()].map((i) => [Math.cos((i / k) * TAU) * a, Math.sin((i / k) * TAU) * b, z])
-          g.face(O(0.58, 0.5, 0.2), 'yellow', { shard: 9, tone: -0.2 })
-          g.path(O(0.6, 0.52, 0.22), { closed: true, w: 3, rank: 0, dbl: 0.5 })
-          g.face(O(0.13, 0.42, 0.24, 8), 'iron', { shard: 9 })
-          g.path(
-            [
-              [-0.72, 0.3, 0.24],
-              [-0.3, 0.56, 0.26],
-              [0.3, 0.58, 0.26],
-              [0.72, 0.34, 0.24]
-            ],
-            { w: 4, rank: 0, over: 0 }
-          )
-        })
-      ),
-      'head',
-      { pivot: P.pivot, trigger: { ...trigger }, p: { n, turn: 0.75, f: f.map((v) => v * 0.55) } }
-    )
-  })
-  for (let i = 0; i < 3; i++)
-    w.mover(
-      part({ score: 0 }, () => g.text('Z', 7 + i * 0.5, 4.6, 1.2, 1.1 + i * 0.3, { w: 2.6, rank: 0 })),
-      'zed',
-      { p: { a: i / 3 }, trigger: { ...trigger }, range: 130 }
-    )
 }
 export function church(w, r, x, z, yaw) {
   const P = [-10.5, -6.6, -2.9, 2.9, 6.6, 10.5]
@@ -770,12 +586,18 @@ export function church(w, r, x, z, yaw) {
     { sink: 0.1 }
   )
 }
-/** The bell tower: stripes, a clock that has given up, and bells that never fitted. lean: metres at the top. */
+/**
+ * The bell tower: stripes, a clock that has given up, and bells that never fitted. lean: metres at the top.
+ * Everything above its first floor can come off in one piece (the mover `top`, in hunt.js). Returns the middle of the place where it does.
+ */
 export function campanile(w, r, x, z, yaw, lean) {
-  w.stand(x, z, yaw, (g) =>
+  return w.stand(x, z, yaw, (g) =>
     g.wonk({ h: 26, lean, bulge: 0.04, taper: -0.22, twist: 0.1 }, () => {
       let on = 0
-      const s = 3.2
+      const s = 3.2,
+        joint = g.xf([0, 7.6, 0]),
+        /** Something of its own that moves, on the part that comes off. */
+        rides = (id, key, o) => w.mover(id, 'rides', { ...o, always: true, p: { ...o.p, key, at: o.pivot, joint } })
       for (let l = 1; l < 3; l++)
         on = g.object(
           {
@@ -786,6 +608,7 @@ export function campanile(w, r, x, z, yaw, lean) {
             name: 'CAMPANILE',
             score: 400,
             solid: { w: 6.4, d: 6.4, y: (l - 1) * 7.6, h: 7.6 },
+            moving: l > 1,
             detail: 0
           },
           () => {
@@ -824,7 +647,7 @@ export function campanile(w, r, x, z, yaw, lean) {
                       [1.75, 3, 1.1],
                       [1.15, 5, -0.23]
                     ])
-                      w.mover(
+                      rides(
                         g.object({ kind: 'metal', moving: true, solid: false, on: g.obj.id, name: 'LANCETTA', detail: 0 }, () => {
                           g.face(
                             [
@@ -842,7 +665,7 @@ export function campanile(w, r, x, z, yaw, lean) {
                         {
                           pivot: g.xf([0, y + 3.7, s + 0.2]),
                           p: { n: dir(g, [0, y + 3.7, s], [0, 0, 1]), v },
-                          range: 125,
+
                           trigger: { ...w.piazza, speed: 12, again: 8 }
                         }
                       )
@@ -851,8 +674,9 @@ export function campanile(w, r, x, z, yaw, lean) {
               })
           }
         )
+      w.mover(on, 'top', { pivot: joint, always: true })
       const y = 15.2,
-        b = g.object({ kind: 'stone', hp: 12, on, solid: false, name: 'CAMPANILE', detail: 0 }, () => {
+        b = g.object({ kind: 'stone', hp: 12, on, solid: false, moving: true, name: 'CAMPANILE', detail: 0 }, () => {
           for (const p of [-1, 1])
             for (const q of [-1, 1])
               g.box(p * 2.6, y, q * 2.6, 0.85, 6.8, 0.85, 'cream', { shard: 3.4, pen: { w: 1.8, rank: 0, dbl: 0.4 } })
@@ -881,7 +705,7 @@ export function campanile(w, r, x, z, yaw, lean) {
             { seg: 10, rings: [], sides: 7, pen: { w: 1.5, rank: 0 } }
           )
           g.line([0, y + 14.6, 0], [0.1, y + 17.4, 0], { w: 2.4, rank: 0 })
-          w.mover(
+          rides(
             g.object({ kind: 'metal', moving: true, solid: false, on: g.obj.id, name: 'GALLO', detail: 0 }, () => {
               g.face(
                 [
@@ -910,16 +734,17 @@ export function campanile(w, r, x, z, yaw, lean) {
               )
             }),
             'vane',
-            { pivot: g.xf([0, y + 16.4, 0]), range: 125, trigger: { ...w.piazza, speed: 20, again: 9 } }
+            { pivot: g.xf([0, y + 16.4, 0]), trigger: { ...w.piazza, speed: 20, again: 9 } }
           )
         })
+      w.mover(b, 'top', { pivot: joint, always: true })
       for (const [bx, bz, k] of [
         [0, 2.2, 1.62],
         [-1.9, -1.4, 1.05],
         [1.9, -1.5, 1.2]
       ]) {
         const Y = y + 5.6 - 3.4 * k
-        w.mover(
+        rides(
           g.object({ kind: 'bell', hp: 9, on: b, moving: true, solid: false, name: 'DIN DON', score: 300, detail: 0 }, () => {
             g.lathe(
               [
@@ -948,14 +773,190 @@ export function campanile(w, r, x, z, yaw, lean) {
           {
             pivot: g.xf([bx, y + 6.6, bz]),
             p: { n: dir(g, [bx, y + 6.6, bz], [0, 0, 1]), k: 0.95 - k * 0.22, w: k > 1.5 ? 3 : 3.6 - k * 0.7, a: k * 9 },
-            range: 125,
+
             trigger: { ...w.piazza, speed: 15, again: 10, ...(k > 1.5 ? { sound: 'toll', pop: 'DIN DON', score: 40 } : {}) }
           }
         )
       }
+      return joint
     })
   )
 }
+/** Half a bell tower lying on its side: a tunnel, with its bells still in it. Drawn where it ends up, from its broken end at x z along yaw; the mover `lying` keeps it out of sight until then. */
+export function tunnel(w, r, { x, z, yaw, len }) {
+  const g = w.s,
+    A = 3.35, // half as wide as it is inside, and how high
+    HIGH = 6.5,
+    ROOM = 7.7, // where the clock room ends and the bells begin
+    y0 = w.ground(x, z),
+    e = [x + Math.sin(yaw) * len, z + Math.cos(yaw) * len],
+    pitch = -Math.atan2(w.ground(...e) - y0, len),
+    part = (kind, name, fn, o) => g.object({ kind, name, solid: false, moving: true, hp: Infinity, detail: 0, ...o }, fn),
+    show = (id, key = 'lying', o = {}) => w.mover(id, key, { always: true, ...o })
+  g.at({ x, y: y0 + 0.06, z, yaw, pitch }, () => {
+    const shell = part('stone', 'CAMPANILE', () => {
+      // bands of white and green go round it; seen from inside and from outside
+      const n = 6,
+        T = 0.55
+      for (let i = 0; i < n; i++) {
+        const a = (i * ROOM) / n,
+          b = ((i + 1) * ROOM) / n,
+          c = i % 2 ? 'white' : 'sage',
+          bite = i ? 0 : 1
+        for (const q of [1, -1]) {
+          const X = q * A,
+            O = q * (A + T),
+            top = HIGH - bite * r.range(0.4, 1.6),
+            I = [
+              [X, 0, a],
+              [X, 0, b],
+              [X, HIGH, b],
+              [X, top, a]
+            ],
+            U = [
+              [O, -0.6, b],
+              [O, -0.6, a],
+              [O, top + 0.3, a],
+              [O, HIGH + T, b]
+            ]
+          g.quad(...(q > 0 ? I : I.reverse()), c, { shard: 2.4, tone: 0.22 })
+          g.quad(...(q > 0 ? U : U.reverse()), c, { shard: 2.6 })
+          g.line([O, 0, b], [O, HIGH + T, b], { w: 1.1, rank: 1 })
+          g.line([X, 0, b], [X, HIGH, b], { w: 1, rank: 1 })
+        }
+        g.quad([A, HIGH, a], [A, HIGH, b], [-A, HIGH, b], [-A, HIGH, a], c, { shard: 2.4, tone: 0.3 })
+        g.quad([-A - T, HIGH + T, a], [-A - T, HIGH + T, b], [A + T, HIGH + T, b], [A + T, HIGH + T, a], c, { shard: 2.6 })
+        g.quad([A, 0, a], [-A, 0, a], [-A, 0, b], [A, 0, b], c === 'white' ? 'cream2' : 'stone', { shard: 1.8, tone: 0.05 })
+        g.line([-A, 0.04, b], [A, 0.04, b], { w: 1.1, rank: 1 })
+      }
+      // the broken edge
+      const edge = []
+      for (const [p, q, k] of [
+        [[A + 0.3, 0], [A + 0.3, HIGH], 6],
+        [[A + 0.3, HIGH + 0.2], [-A - 0.3, HIGH + 0.2], 8],
+        [[-A - 0.3, HIGH], [-A - 0.3, 0], 6]
+      ])
+        for (let i = 0; i <= k; i++)
+          edge.push([p[0] + ((q[0] - p[0]) * i) / k, p[1] + ((q[1] - p[1]) * i) / k, i % 2 ? -r.range(0.3, 1.1) : r.range(0.1, 0.4)])
+      for (let i = 0; i + 1 < edge.length; i++) {
+        const [a, b] = [edge[i], edge[i + 1]],
+          m = (p) => [p[0] * 1.07, p[1] * 1.05 + 0.15, p[2] + 0.5]
+        g.quad(a, b, m(b), m(a), 'stone', { shard: 9, both: true, tone: 0.1 })
+      }
+      g.path(edge, { w: 3, rank: 0, dbl: 0.7 })
+      for (const q of [-1, 1])
+        for (const y of [0, HIGH + T]) g.line([q * (A + T), y, 0.4], [q * (A + T), y, len], { w: 2.6, rank: 0, dbl: 0.6 })
+      // the clock, on the side that faces the square and on top
+      const dial = (P, at) => {
+        const D = [...Array(14).keys()].map((i) => P(Math.cos((i / 14) * TAU) * 2.1, Math.sin((i / 14) * TAU) * 2.1))
+        g.face(at ? D : D.reverse(), 'white', { shard: 9, tone: -0.1 })
+        g.path(D, { closed: true, w: 2.6, rank: 0, dbl: 0.8 })
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * TAU
+          g.line(P(Math.cos(a) * 1.7, Math.sin(a) * 1.7), P(Math.cos(a) * 1.95, Math.sin(a) * 1.95), { w: 1.8, rank: 1 })
+        }
+        g.line(P(0, 0), P(0.9, 0.9), { w: 3.4, rank: 0 })
+        g.line(P(0, 0), P(-1.3, -1.1), { w: 2.4, rank: 0 })
+      }
+      dial((a, b) => [A + T + 0.05, 3.3 + b, 3.8 + a], true)
+      dial((a, b) => [a, HIGH + T + 0.05, 3.8 + b], false)
+      // the bell room: four posts, and an arch on every side
+      for (const q of [-1, 1])
+        for (const y of [0, HIGH - 0.85])
+          g.box(q * (A + 0.1), y, (ROOM + len) / 2, 0.85, 0.85, len - ROOM, 'cream', { shard: 3.4, pen: { w: 1.8, rank: 0, dbl: 0.4 } })
+      const m = 7,
+        L = len - ROOM - 1,
+        arch = (P) => {
+          const R = (k) => {
+            const a = (k / m) * Math.PI
+            return [-Math.cos(a) * 2.35, ROOM + L * 0.55 + Math.sin(a) * L * 0.38]
+          }
+          for (let i = 0; i < m; i++) {
+            const [p, q] = R(i),
+              [u, v] = R(i + 1)
+            g.quad(P(p, q), P(u, v), P(u, len), P(p, len), 'cream', { shard: 9, both: true })
+          }
+          g.path([P(-2.35, ROOM), ...[...Array(m + 1).keys()].map((i) => P(...R(i))), P(2.35, ROOM)], { w: 2.2, rank: 0 })
+        }
+      arch((a, b) => [A + 0.4, HIGH / 2 + a, b])
+      arch((a, b) => [-A - 0.4, HIGH / 2 + a, b])
+      arch((a, b) => [a, HIGH + 0.4, b])
+      for (const q of [-1, 1]) g.box(q * (A + 0.1), -0.3, len, 1.1, HIGH + 1, 0.6, 'white', { shard: 5, pen: { w: 2, rank: 0, dbl: 0.5 } })
+      g.box(0, HIGH + 0.1, len, 2 * A + 1.3, 0.9, 0.6, 'white', { shard: 5, pen: { w: 2, rank: 0, dbl: 0.5 } })
+      // its dome came off, and lies in the vegetables
+      g.at({ x: -8.4, y: 2.4, z: len + 3, roll: 1.9, yaw: 0.7 }, () =>
+        g.lathe(
+          [
+            [2.9, 0],
+            [3.1, 1.5],
+            [2.7, 3.1],
+            [1.3, 4.7],
+            [0.4, 5.9],
+            [0, 7.1]
+          ],
+          'coral',
+          { seg: 10, rings: [], sides: 7, pen: { w: 1.5, rank: 0 } }
+        )
+      )
+    })
+    show(shell)
+    for (const [bx, bz, k] of [
+      [0.2, len - 1.3, 1.3],
+      [-1.9, len - 3.9, 0.85],
+      [1.9, len - 3.6, 0.95]
+    ]) {
+      const pivot = [bx, HIGH - 0.1, bz],
+        Y = HIGH - 0.6 - 3.3 * k
+      show(
+        part('bell', 'DIN DON', () => {
+          g.lathe(
+            [
+              [1.6 * k, Y],
+              [1.35 * k, Y + 0.5 * k],
+              [1.05 * k, Y + 1.5 * k],
+              [0.88 * k, Y + 2.5 * k],
+              [0.45 * k, Y + 3.1 * k],
+              [0, Y + 3.3 * k]
+            ],
+            'ochre',
+            { x: bx, z: bz, seg: 12, rings: [1, 3], tone: 0.1, pen: { w: 1.7, rank: 0 } }
+          )
+          g.line([bx, Y + 3.2 * k, bz], pivot, { w: 3, rank: 0 })
+          g.lathe(
+            [
+              [0.3 * k, Y - 0.4 * k],
+              [0.38 * k, Y - 0.1 * k],
+              [0, Y + 0.2 * k]
+            ],
+            'iron',
+            { x: bx, z: bz, seg: 6 }
+          )
+        }),
+        'swinging',
+        {
+          pivot: g.xf(pivot),
+          p: { n: dir(g, pivot, X), w: 3.3 - k * 0.6, a: k * 9 },
+          trigger: {
+            x: x + Math.sin(yaw) * (len - 3),
+            z: z + Math.cos(yaw) * (len - 3),
+            r: 7,
+            speed: 5,
+            again: 5,
+            lap: 'last',
+            ...(k > 1 ? { sound: 'bell', pop: 'DON', score: 80 } : {})
+          }
+        }
+      )
+    }
+    // its walls, for cars: a row of bumps on each side
+    for (const q of [-1, 1])
+      for (let i = 0; i < 6; i++) {
+        const at = g.xf([q * (A + 1.1), 1, 1 + i * 2.5])
+        w.mover([], 'lying', { pivot: at, range: 0, hit: { r: 1.25, h: 3, kind: 'stone' } })
+      }
+  })
+}
+
 export function fountain(w, r, x, z) {
   w.stand(x, z, 0, (g) => {
     const b = g.object({ kind: 'stone', hp: 11, drag: 0.2, solid: 'round', name: 'FONTANA DEL PESCE', score: 250 }, () => {
@@ -1069,7 +1070,7 @@ export function fountain(w, r, x, z) {
   })
 }
 /** Festival arch of painted wood and coloured lamps, as in the south, across the road at s. */
-export function festa(w, r, s) {
+export function festa(w, r, s, name = 'PORTO STORTO') {
   w.onRoad(s, 0, (g, p) => {
     const a = p.w / 2 + 3.7,
       y0 = 5.6,
@@ -1187,7 +1188,7 @@ export function festa(w, r, s) {
       )
       for (const q of [-1, 1]) g.line([(q * W) / 2, 7.7, 0.1], [q * a * 0.93, 8.6, 0], { w: 1.4, rank: 0 })
       g.at(0, 0, 0, Math.PI, () => {
-        g.text('PORTO STORTO', 0, 6.02, 0.05, 1.08, { w: 3, rank: 0, dbl: 0.5, color: 1 })
+        g.text(name, 0, 6.02, 0.05, Math.min(1.08, 13 / (name.length * 0.8)), { w: 3, rank: 0, dbl: 0.5, color: 1 })
       })
     })
   })
@@ -1274,7 +1275,7 @@ export function gate(w, r, s, c = 'stone') {
     })
   })
 }
-/** Aqueduct from a to b with its water at height top; the span nearest the road is made wide enough to drive under. */
+/** Aqueduct from a to b with its water at height top (a road, too, for whoever gets up there: from the hill behind, or on paper wings); the span nearest the road is made wide enough to drive under. */
 export function aqueduct(w, r, [x0, z0], [x1, z1], top) {
   const L = Math.hypot(x1 - x0, z1 - z0),
     ux = (x1 - x0) / L,
@@ -1316,7 +1317,7 @@ export function aqueduct(w, r, [x0, z0], [x1, z1], top) {
       z = z0 + uz * m,
       y = w.ground(x, z)
     if (y > top - 1.6) continue
-    w.s.at(x, 0, z, Math.atan2(ux, uz) - Math.PI / 2, (g) =>
+    const span = w.s.at(x, 0, z, Math.atan2(ux, uz) - Math.PI / 2, (g) =>
       g.object({ kind: 'stone', hp: 13, on: ids[i] || ids[i + 1] || 0, solid: false, name: 'ACQUEDOTTO', detail: 0 }, () => {
         const Q = [],
           n = h > 6 ? 12 : 7,
@@ -1328,13 +1329,19 @@ export function aqueduct(w, r, [x0, z0], [x1, z1], top) {
         }
         Q.push([h, sp - 1.2], [h, top], [-h, top], [-h, sp - 1.2])
         g.extrude(Q, -1, 1, 'stone', { shard: 3, smooth: true, pen: { w: 1.9, rank: 0, dbl: 0.4 } })
-        g.box(0, top, 0, 2 * h + 0.1, 0.5, 2.4, 'cream2', { shard: 4, pen: { w: 1.6, rank: 0 } })
+        g.box(0, top, 0, 2 * h + 0.1, 0.5, 2.8, 'cream2', { shard: 4, pen: { w: 1.6, rank: 0 } })
+        g.quad([-h, top + 0.52, 0.8], [h, top + 0.52, 0.8], [h, top + 0.52, -0.8], [-h, top + 0.52, -0.8], 'water', {
+          shard: 4,
+          tone: -0.1
+        })
+        for (const q of [-0.85, 0.85]) g.line([-h, top + 0.54, q], [h, top + 0.54, q], { w: 1.3, rank: 1 })
         if (r.chance(0.4))
           g.material('foliage', () =>
             g.blob(r.range(-h, h) * 0.7, top + 0.4, 0.9, 1.2, 0.7, 0.5, r.pick(['leaf', 'leaf2']), { seg: 6, leaves: 6, rough: 0.5 })
           )
       })
     )
+    w.deck({ x: x - ux * h, z: z - uz * h, yaw: Math.atan2(ux, uz), len: 2 * h + 0.1, w: 2.9, y0: top + 0.52, on: span })
   }
 }
 /** A coffee pot as tall as a house: the bar inside it opens at five. */

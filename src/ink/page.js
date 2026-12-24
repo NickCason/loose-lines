@@ -1,8 +1,11 @@
 import * as THREE from 'three'
-import { BREAK, FILL_FS, FILL_VS, HATCH, HEAD, LINE_FS, LINE_VS, LOOK, MIST_FS, MIST_VS } from './glsl.js'
-import { GROUND_FS, GROUND_VS, PAGE_FS, ROAD_FS, ROAD_VS, SKY_FS, SKY_VS } from './glsl2.js'
+import { falling, FILL_VS, hand, LINE_VS, share, TOWN } from './cast.js'
+import { FILL_FS, HATCH, HEAD, LINE_FS, LOOK, MIST_FS, MIST_VS } from './glsl.js'
+import { GROUND_FS, GROUND_VS, PAGE_FS, PAGE_TOP, ROAD_FS, ROAD_VS, SHADE, SKY_FS, SKY_VS } from './glsl2.js'
 import { PEN, SMEAR, uniforms as waxy } from './crayon.js'
+import { WINDOWS } from './quick.js'
 import { noiseTexture } from './textures.js'
+import { weave } from './weave.js'
 import { CHUNK, HCELL, OBJ_TEX } from '../kit/world.js'
 import { Road } from '../core/road.js'
 
@@ -34,7 +37,8 @@ const TINTED = {
 }
 
 export const DEFAULT_THEME = {
-  medium: 0,
+  medium: 0, // 0 pen and watercolour, 1 brush and ink, 2 white pencil on blueprint, 3 wax crayon
+  style: null, // a style of its own that starts from one of these: docs/INK.md (a map sets it as theme.ink, and its ink colour as theme.pen)
   sun: [0.52, 0.72, 0.46],
   paper: 0xf6efdf,
   ink: 0x2b2730,
@@ -74,7 +78,8 @@ export const DEFAULT_THEME = {
 
 /** The page: draws one map as a sketch into an off-screen sheet (rgb = colour, a = ink), then lays it on paper on screen. Hero things (the car, smoke) are drawn on top afterwards by the caller, against `depth`. */
 export class Page {
-  constructor(renderer, data, theme = {}, { quality = 1 } = {}) {
+  /** draft: only its shaders are wanted (rehearsal.js). */
+  constructor(renderer, data, theme = {}, { quality = 1, draft = false } = {}) {
     this.gl = renderer
     renderer.autoClear = false
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace
@@ -84,7 +89,7 @@ export class Page {
     this.road = Road.from(data.road)
     this.scene = new THREE.Scene()
     this.scene.matrixWorldAutoUpdate = false
-    this.noise = noiseTexture()
+    this.noise = noiseTexture(draft)
     const W = data.nx * CHUNK,
       H = data.nz * CHUNK,
       f = THREE.FloatType
@@ -119,12 +124,13 @@ export class Page {
       uH: { value: this.hTex },
       uPaint: { value: this.paintRT.texture },
       uShadow: { value: this.shadowRT.texture },
+      uGiant: { value: Array.from({ length: 8 }, () => new THREE.Vector3(0, 0, -1e3)) },
+      uGiants: { value: new THREE.Vector3(0, 0, -1) },
       uNoise: { value: this.noise },
       uH0: { value: new THREE.Vector4(data.x0, data.z0, HCELL, 0) },
       uP0: { value: new THREE.Vector4(data.x0, data.z0, 1 / W, 1 / H) },
       uFog: { value: new THREE.Vector4(T.fog[0], T.fog[1], 0, 0) },
       uReveal: { value: new THREE.Vector4(0, 0, 1e6, 0.05) },
-      uLean: { value: new THREE.Vector3() },
       uDry: { value: V3(T.dry) },
       uShade: { value: V3(T.shade) },
       uHaze: { value: V3(T.haze) },
@@ -145,37 +151,60 @@ export class Page {
       uBeam: { value: new THREE.Vector4(0, 0, 0, 0) },
       uBeamD: { value: new THREE.Vector4(0, 1, 46, 1.6) },
       uEye: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uImpact: { value: new THREE.Vector4(0, 0, 0.5, 0.5) },
+      uBeat: { value: 0 },
+      uStutter: { value: 1 }, // 0: nothing may flicker (somebody has switched the shaking off)
+      // who is drawn, and with what kind of hand: cast.js. Whoever is not the town brings numbers of his own
+      uRole: { value: TOWN },
+      uStands: { value: new THREE.Vector2(1, 0) },
+      ...falling(),
+      uBones: { value: null },
+      uBeside: { value: new THREE.Vector2(1, 1) },
+      uOwn: { value: new THREE.Vector3(0, 0, 1) },
+      uTint: { value: false },
+      uPencil: { value: 0 },
+      uShy: { value: 0 },
+      uScarf: { value: new THREE.Vector2() },
+      ...hand(TOWN, T.medium),
       uRidge: { value: [0, 1, 2, 3, 4].map((i) => new THREE.Vector4(...(T.ridge[i] || [-9, 0, 1, 0]))) },
       uRidgeCol: { value: [0, 1, 2, 3, 4].map((i) => V3(T.ridgeCol[i] ?? 0xffffff)) },
       uRidgeDir: { value: new THREE.Vector4(...T.ridgeDir, T.medium === 2 ? 1 : 0) },
-      ...(T.medium === 3 ? waxy(T, V3) : {})
+      ...(T.medium === 3 ? waxy(T, V3) : {}),
+      ...T.style?.uniforms?.(T, V3, THREE, data)
     })
-    const wax = T.medium === 3
-    this.pen = wax ? PEN : INKONLY
-    this.smear = wax ? SMEAR : TINTED // how lines, and how marks, go down on the sheet
-    const defines = { MEDIUM: T.medium },
+    const wax = T.medium === 3,
+      ink = (this.ink = T.style)
+    this.pen = ink?.pen || (wax ? PEN : INKONLY)
+    this.smear = ink?.smear || (wax ? SMEAR : TINTED) // how lines, and how marks, go down on the sheet
+    const defines = (this.defines = { MEDIUM: T.medium, ...ink?.defines }),
       mk = (vs, fs, o = {}) =>
         new THREE.RawShaderMaterial({
           glslVersion: THREE.GLSL3,
-          vertexShader: HEAD + BREAK + vs,
-          fragmentShader: HEAD + HATCH + LOOK + fs,
-          uniforms: U,
+          vertexShader: weave(HEAD + vs, ink),
+          fragmentShader: weave(HEAD + HATCH + LOOK + fs, ink),
+          uniforms: o.uniforms ? { ...U, ...o.uniforms } : U,
           defines: { ...defines, ...o.defines },
           ...(o.state || {})
         })
     this.make = mk
-    this.head = HEAD
-    this.matFill = mk(FILL_VS, FILL_FS, { state: { blending: THREE.NoBlending } })
-    this.matLine = mk(LINE_VS, LINE_FS, { state: { ...this.pen, side: THREE.DoubleSide } })
-    this.matTint = mk(LINE_VS, LINE_FS, { defines: { TINT: 1 }, state: { ...(wax ? PEN : TINTED), side: THREE.DoubleSide } })
-    this.matMist = mk(MIST_VS, MIST_FS, { state: { ...this.smear, side: THREE.DoubleSide } })
-    this.matGround = mk(GROUND_VS, GROUND_FS, { state: { blending: THREE.NoBlending } })
-    this.matRoad = mk(ROAD_VS, ROAD_FS, {
+    this.head = weave(HEAD, ink)
+    // On Windows a program less counts for more than a question less in it, so everybody shares one for paper and one for strokes. Elsewhere the town has these two to itself, which leaves a little less to do for every corner of a house
+    const own = WINDOWS ? {} : { ONLY: 'TOWN' }
+    this.matFill = mk(FILL_VS, ink?.fill ?? FILL_FS, { defines: own, state: { blending: THREE.NoBlending } })
+    this.matLine = mk(LINE_VS, LINE_FS, { defines: own, state: { ...this.pen, side: THREE.DoubleSide } })
+    this.matTint = mk(LINE_VS, LINE_FS, {
+      uniforms: { uTint: { value: true } },
+      defines: own,
+      state: { ...(ink?.tint || (wax ? PEN : TINTED)), side: THREE.DoubleSide }
+    })
+    this.matGround = mk(GROUND_VS, ink?.ground ? SHADE + ink.ground : GROUND_FS, { state: { blending: THREE.NoBlending } })
+    this.matRoad = mk(ROAD_VS, ink?.road ? SHADE + ink.road : ROAD_FS, {
       state: { blending: THREE.NoBlending, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }
     })
-    this.matSky = mk(SKY_VS, SKY_FS, {
+    this.matSky = mk(ink?.skyVertex ?? SKY_VS, ink?.sky ? SHADE + ink.sky : SKY_FS, {
       state: { blending: THREE.NoBlending, depthWrite: false, depthFunc: THREE.LessEqualDepth, side: THREE.DoubleSide }
     })
+    this.actors = new Set() // everybody whose bones have to be moved before a picture (actors.js)
     this._chunks()
     this._ground()
     this._road()
@@ -186,11 +215,16 @@ export class Page {
     this._shadow()
     this._paint()
     this._final()
+    this.ink?.begin?.(this)
     this.frustum = new THREE.Frustum()
     this.m4 = new THREE.Matrix4()
     this.sph = new THREE.Sphere()
     this.shadowDirty = true
     this.info = { calls: 0, tris: 0 }
+  }
+  /** Mist is only made where there is some. */
+  get matMist() {
+    return (this.mist ||= this.make(MIST_VS, MIST_FS, { state: { ...this.smear, side: THREE.DoubleSide } }))
   }
   _mesh(g, m, order, cx, cy, cz, r) {
     const o = new THREE.Mesh(g, m)
@@ -198,6 +232,7 @@ export class Page {
     o.matrixAutoUpdate = false
     o.renderOrder = order
     o.userData = { c: new THREE.Vector3(cx, cy, cz), r }
+    g.boundingSphere = new THREE.Sphere(o.userData.c, r) // or three.js would measure every shape, corner by corner, before it sorts them
     this.scene.add(o)
     return o
   }
@@ -212,16 +247,16 @@ export class Page {
       }
     this.strips = [strip(5), strip(2), strip(1)]
     this.chunks = []
-    const share = (p, s, x, id) => {
+    const heap = (p, s, x, id) => {
       const ib = new THREE.InstancedInterleavedBuffer(p, 6, 1)
       return {
         n: p.length / 6,
         a: {
           aA: new THREE.InterleavedBufferAttribute(ib, 3, 0),
           aB: new THREE.InterleavedBufferAttribute(ib, 3, 3),
-          aS: new THREE.InstancedBufferAttribute(s, 4),
-          aX: new THREE.InstancedBufferAttribute(x, 4),
-          aId: new THREE.InstancedBufferAttribute(id, 2)
+          qS: share(s, 4, true),
+          qX: share(x, 4, true),
+          qId: share(id, 2, true)
         }
       }
     }
@@ -234,7 +269,7 @@ export class Page {
       g.instanceCount = S.n
       return g
     }
-    this._lines = { share, lines }
+    this._lines = { heap, lines }
     for (const c of D.chunks) {
       const cx = D.x0 + (c.i + 0.5) * CHUNK,
         cz = D.z0 + (c.j + 0.5) * CHUNK,
@@ -243,16 +278,16 @@ export class Page {
         o = { c, cx, cz, fill: null, near: null, far: null, thin: null, tint: null, tintThin: null, mist: null, long: null, short: null }
       if (c.idx.length) {
         const g = new THREE.BufferGeometry()
-        g.setAttribute('position', new THREE.BufferAttribute(c.pos, 3))
-        g.setAttribute('aN', new THREE.BufferAttribute(c.nrm, 4, true))
-        g.setAttribute('aC', new THREE.BufferAttribute(c.col, 4, true))
-        g.setAttribute('aId', new THREE.BufferAttribute(c.id, 2))
-        g.setAttribute('aCtr', new THREE.BufferAttribute(c.ctr, 4))
+        g.setAttribute('position', share(c.pos, 3))
+        g.setAttribute('aN', share(c.nrm, 4))
+        g.setAttribute('aC', share(c.col, 4))
+        g.setAttribute('qId', share(c.id, 2))
+        g.setAttribute('qCtr', share(c.ctr, 4))
         g.setIndex(new THREE.BufferAttribute(c.idx, 1))
         o.fill = this._mesh(g, this.matFill, 1, cx, cy, cz, r)
       }
       if (c.lp.length) {
-        const S = share(c.lp, c.ls, c.lx, c.lid)
+        const S = heap(c.lp, c.ls, c.lx, c.lid)
         o.near = this._mesh(lines(S, this.strips[0]), this.matLine, 10, cx, cy, cz, r)
         o.far = this._mesh(lines(S, this.strips[1]), this.matLine, 10, cx, cy, cz, r)
         o.thin = this._mesh(lines(S, this.strips[2]), this.matLine, 10, cx, cy, cz, r)
@@ -260,15 +295,14 @@ export class Page {
       if (c.mist) {
         const g = new THREE.BufferGeometry(),
           M = c.mist
-        g.setAttribute('position', new THREE.BufferAttribute(M.pos, 3))
-        g.setAttribute('aN', new THREE.BufferAttribute(M.nrm, 4, true))
-        g.setAttribute('aC', new THREE.BufferAttribute(M.col, 4, true))
-        g.setAttribute('aId', new THREE.BufferAttribute(M.id, 2))
+        g.setAttribute('position', share(M.pos, 3))
+        g.setAttribute('aC', share(M.col, 4))
+        g.setAttribute('qId', share(M.id, 2))
         g.setIndex(new THREE.BufferAttribute(M.idx, 1))
         o.mist = this._mesh(g, this.matMist, 11.5, cx, cy, cz, r)
       }
       if (c.tp.length) {
-        const S = share(c.tp, c.ts, c.tx, c.tid)
+        const S = heap(c.tp, c.ts, c.tx, c.tid)
         o.tint = this._mesh(lines(S, this.strips[0]), this.matTint, 11, cx, cy, cz, r)
         o.tintThin = this._mesh(lines(S, this.strips[2]), this.matTint, 11, cx, cy, cz, r)
       }
@@ -300,7 +334,7 @@ export class Page {
           id[j * 2] = c.lid[i * 2]
           id[j * 2 + 1] = c.lid[i * 2 + 1]
         })
-        return this._lines.share(p, s, x, id)
+        return this._lines.heap(p, s, x, id)
       },
       u = o.near.userData
     o.long = this._mesh(this._lines.lines(take(L), this.strips[0]), this.matLine, 10, u.c.x, u.c.y, u.c.z, u.r)
@@ -517,17 +551,18 @@ export class Page {
     this.stampMesh.frustumCulled = false
     this.stScene = new THREE.Scene()
     this.stScene.add(this.stampMesh)
-    this.stamps = []
+    this.stamps = [] // colour that is spreading just now
+    this.spreading = null // the same for the moment that the flip-book shows, while it is open
     this.washAll = 0
   }
   _final() {
     this.rt = new THREE.WebGLRenderTarget(4, 4, {
       format: THREE.RGBAFormat,
       type: THREE.UnsignedByteType,
-      minFilter: THREE.LinearFilter,
+      minFilter: this.ink?.mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
-      generateMipmaps: false,
-      samples: this.q > 1 && this.theme.medium !== 3 ? 4 : 0
+      generateMipmaps: !!this.ink?.mips,
+      samples: this.q > 1 && this.theme.medium !== 3 ? (this.ink?.samples ?? 4) : 0
     })
     this.rt.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType)
     this.rt.depthTexture.minFilter = this.rt.depthTexture.magFilter = THREE.NearestFilter
@@ -548,12 +583,12 @@ export class Page {
     this.matPage = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       uniforms: this.fu,
-      defines: { MEDIUM: T.medium },
+      defines: { MEDIUM: T.medium, ...(this.q > 1 ? { FINE: 1 } : {}), ...this.ink?.defines }, // FINE: there is time for the expensive version
       depthTest: false,
       depthWrite: false,
       blending: THREE.NoBlending,
       vertexShader: 'in vec3 position; out vec2 v; void main() { v = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }',
-      fragmentShader: HEAD + PAGE_FS
+      fragmentShader: weave(HEAD + (this.ink?.page ? PAGE_TOP + this.ink.page : PAGE_FS), this.ink)
     })
     const m = new THREE.Mesh(QUAD, this.matPage)
     m.frustumCulled = false
@@ -614,14 +649,25 @@ export class Page {
     this.objTex.needsUpdate = true
   }
   // ---- a frame
-  /** Draw the sheet. dt = real seconds (for colour soaking in), time = game clock. */
+  /** One circle round all the circles of a giant's shadow. Without the first of them there is no shadow. */
+  _giant() {
+    const C = this.u.uGiant.value.filter((c) => c.z > 0),
+      all = this.u.uGiants.value
+    all.z = -1
+    if (this.u.uGiant.value[0].z <= 0) return
+    all.x = C.reduce((s, c) => s + c.x, 0) / C.length
+    all.y = C.reduce((s, c) => s + c.y, 0) / C.length
+    for (const c of C) all.z = Math.max(all.z, Math.hypot(c.x - all.x, c.y - all.y) + c.z + 0.4)
+  }
+  /** Draw the sheet. dt = real seconds (for colour soaking in; null: this frame has been drawn once already, from somewhere else), time = game clock. */
   draw(camera, time, dt) {
     const gl = this.gl,
       U = this.u
     U.uTime.value = time
     U.uBoil.value = Math.floor(performance.now() / 125) % 5
     if (this.freeze) U.uBoil.value = 0
-    this._stampStep(dt)
+    this._giant()
+    if (dt !== null) this._stampStep(dt)
     if (this.shadowDirty) {
       gl.setRenderTarget(this.shadowRT)
       gl.setClearColor(0, 1)
@@ -633,13 +679,14 @@ export class Page {
     this.m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     this.frustum.setFromProjectionMatrix(this.m4)
     const cp = camera.position,
-      far = this.q > 1 ? 1 : this.q > 0 ? 0.86 : 0.68,
+      far = (this.q > 1 ? 1 : this.q > 0 ? 0.86 : 0.68) * (this.ink?.reach ?? 1) * (this.reach ?? 1), // a style in which the distance goes under anyway need not draw it
       vis = (o) => {
         this.sph.center.copy(o.userData.c)
         this.sph.radius = o.userData.r
         return this.frustum.intersectsSphere(this.sph)
       },
-      drop = U.uFog.value.y * 1.15
+      drop = U.uFog.value.y * 1.15,
+      all = (this.reach ?? 1) > 0.9 // somebody whose machine can not keep up (reach below 1, see pace.js) does without the finest strokes, without the careful ones right in front of them, and without careful mountains
     for (const c of this.chunks) {
       const any = c.fill || c.near || c.tint || c.mist
       if (!any) continue
@@ -658,9 +705,10 @@ export class Page {
           c.tintThin.visible = false
         }
         if (c.near) {
-          c.near.visible = on
-          c.far.visible = c.thin.visible = false
-          c.near.geometry.instanceCount = c.c.lc[3]
+          const m = all ? c.near : c.far
+          c.near.visible = c.far.visible = c.thin.visible = false
+          m.visible = on
+          m.geometry.instanceCount = c.c.lc[3]
         }
         continue
       }
@@ -673,8 +721,8 @@ export class Page {
         c.tintThin.visible = on && d >= 40 && d < 220
       }
       if (c.near) {
-        const n = c.c.lc[this.wide ? 1 : d < 28 ? 3 : d < 68 ? 2 : d < 155 ? 1 : 0],
-          close = d < 24 && !this.wide,
+        const n = c.c.lc[this.wide ? 1 : d < 28 && all ? 3 : d < 68 ? 2 : d < 155 ? 1 : 0],
+          close = d < 24 && all && !this.wide,
           m = d < 60 && !this.wide ? c.far : c.thin
         c.near.visible = c.far.visible = c.thin.visible = false
         if (c.long) c.long.visible = c.short.visible = false
@@ -698,6 +746,8 @@ export class Page {
     }
     for (const t of this.roadMeshes) t.visible = vis(t)
     U.uFar.value = this.wide ? 1e7 : 210 * far + 60
+    for (const a of this.actors) a.act(time)
+    this.ink?.frame?.(this, camera)
     gl.setRenderTarget(this.rt)
     gl.setClearColor(0xffffff, 0)
     gl.clear(true, true, false)
@@ -706,11 +756,14 @@ export class Page {
     this.info.tris = gl.info.render.triangles
     gl.setRenderTarget(null)
     this.fu.uCam.value.set(camera.near, camera.far, camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5])
+    this.ink?.wash?.(this, camera)
     gl.render(this.finalScene, this.ortho)
   }
   dispose() {
     for (const s of [this.scene, this.shScene, this.stScene]) s.traverse((o) => o.geometry?.dispose())
     for (const t of [this.paintRT, this.shadowRT, this.rt, this.objTex, this.hTex, this.noise]) t.dispose()
     for (const k of Object.keys(this)) if (k.startsWith('mat')) this[k].dispose?.()
+    this.mist?.dispose()
+    this.ink?.dispose?.(this.u, this)
   }
 }

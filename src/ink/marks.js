@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { hand, rewritten, SPLINTER, table } from './cast.js'
 import { HEAD } from './glsl.js'
 import * as WAX from './crayon.js'
 
@@ -42,6 +43,8 @@ export class Marks {
         'in vec4 v; in float f; flat in int c; out vec4 o; uniform vec3 uTint[8]; void main() { float a = texture(uNoise, vec2(v.x * .012, v.y * .21 + float(c) * .13)).b, b = texture(uNoise, vec2(v.x * .09, v.y * .06 + .4)).r, e = 1. - smoothstep(.62, 1., abs(v.y) + (b - .5) * .5); float k = e * smoothstep(.92 - v.z * .95, 1.12 - v.z * .75, a * .7 + b * .3 + .18); o = vec4(uTint[c], clamp(k * (.55 + .45 * v.z), 0., .94) * (1. - f * .8)); }'
     })
     if ((this.wax = page.theme.medium === 3)) WAX.marks(this.mat, page)
+    page.ink?.marks?.(this.mat, page)
+    g.boundingSphere = new THREE.Sphere() // it lies all over the sheet; without this, three.js would measure 36,000 corners to find that out
     this.mesh = new THREE.Mesh(g, this.mat)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 4
@@ -199,6 +202,7 @@ export class Puffs {
         'in vec2 q; in vec4 k; in vec4 c; in float vz; out vec4 o; uniform sampler2D uDepth; uniform vec4 uCam; uniform vec2 uView; uniform vec3 uPaper, uInk; float lin(float d) { float z = d * 2. - 1.; return 2. * uCam.x * uCam.y / (uCam.y + uCam.x - z * (uCam.y - uCam.x)); } void main() { float n = texture(uNoise, q * .21 + k.y * 7.).r, m = texture(uNoise, q * .47 + k.y * 3. + uBoil * .13).r, r = length(q) + (n - .5) * .62 + (m - .5) * .2; float edge = .80 - .10 * k.x, body = smoothstep(edge, edge - .03, r), hole = smoothstep(k.x * 1.25 - .32, k.x * 1.25 - .22, n * .7 + m * .3); float a = body * hole; if (a < .02) discard; float fw = fwidth(r) + 1e-4, ln = smoothstep(2.2 * uPx, .6, abs(r - edge + .03) / fw) + smoothstep(1.6 * uPx, .3, abs(fract((n + r * .55) * 2.6 + .2) - .5) / (fwidth((n + r * .55) * 2.6) + 1e-4)) * step(.42, m) * .55 * smoothstep(edge, edge - .2, r); vec2 w = vec2(q.x * cos(k.w) - q.y * sin(k.w), q.x * sin(k.w) + q.y * cos(k.w)); float sh = smoothstep(.35, -.7, w.y + (n - .5) * .5); vec3 wash = mix(uPaper, c.rgb * mix(vec3(1.), uPaper, .5), clamp(c.a * (.30 + .75 * sh + .3 * (n - .5)), 0., 1.)); vec3 col = mix(wash, uInk, clamp(ln, 0., 1.) * .62 * (1. - k.x * .5)); float z = lin(texture(uDepth, gl_FragCoord.xy / uView).r); a *= smoothstep(-.05, .5, z - vz) * smoothstep(.4, 1.6, vz); o = vec4(col, a * k.z * (1. - smoothstep(.55, 1., k.x))); }'
     })
     if (page.theme.medium === 3) WAX.puffs(this.mat, page)
+    page.ink?.puffs?.(this.mat, page)
     this.mesh = new THREE.Mesh(g, this.mat)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 60
@@ -238,6 +242,7 @@ export class Splinters {
     const g = (this.geo = new THREE.InstancedBufferGeometry())
     g.setAttribute('aQ', page.strips[1][0])
     g.setIndex(page.strips[1][1])
+    // iP: from where, and when; iV: how fast, and half its length; iD: which way it points, and its seed
     this.a = ['iP', 'iV', 'iD'].map((n, k) => {
       const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4)
       if (k === 0) for (let i = 0; i < cap; i++) a.array[i * 4 + 3] = 1e9
@@ -246,56 +251,37 @@ export class Splinters {
       return a
     })
     g.instanceCount = cap
+    this.table = table(cap, 3) // the same once more, where the strokes of a sheet look it up (cast.js)
+    this.seen = -1
+    const { vertexShader, fragmentShader } = page.matLine
     this.mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
-      uniforms: page.u,
-      defines: { MEDIUM: page.theme.medium },
+      uniforms: { ...page.u, ...hand(SPLINTER, page.theme.medium), ...this.table, uRole: { value: SPLINTER }, uLineK: { value: 1 } },
+      defines: { ...page.defines },
       ...page.pen,
       side: THREE.DoubleSide,
-      fragmentShader: page.matLine.fragmentShader,
-      vertexShader:
-        HEAD +
-        `
-in vec2 aQ;
-in vec4 iP, iV, iD;
-out vec4 vL, vK;
-flat out int vKind;
-void main() {
-  float age = uTime - iP.w;
-  if (age <= 0. || age > 11.) {
-    gl_Position = vec4(2., 2., 2., 1.);
-    return;
-  }
-  vec4 r = rnd4(iD.w);
-  float G = 16., gy = landY(iP.xz + iV.xz * .7) + .03, t1 = (iV.y + sqrt(max(iV.y * iV.y + 2. * G * (iP.y - gy), .01))) / G, t = min(age, t1), u = max(age - t1, 0.), fly = t + (1. - exp(-u * 4.)) * .12;
-  vec3 c = vec3(iP.x + iV.x * fly, age < t1 ? iP.y + iV.y * t - .5 * G * t * t : gy + abs(sin(min(u * 9., 3.14159))) * .16 * step(u, .35), iP.z + iV.z * fly);
-  float an = (r.x - .5) * 30. * (t + (1. - exp(-u * 5.)) * .08), dn = smoothstep(0., .2, u);
-  vec3 d = turn(normalize(iD.xyz), normalize(r.yzw - .5), an);
-  d.y *= 1. - dn;
-  d *= iV.w;
-  vec4 va = viewMatrix * vec4(c - d, 1.), vb = viewMatrix * vec4(c + d, 1.);
-  if (va.z > -.25 || vb.z > -.25) {
-    gl_Position = vec4(2., 2., 2., 1.);
-    return;
-  }
-  vec4 vp = mix(va, vb, aQ.x), q = projectionMatrix * vp, ca = projectionMatrix * va, cb = projectionMatrix * vb;
-  vec2 e = (cb.xy / cb.w - ca.xy / ca.w) * uRes;
-  float lp = length(e);
-  e = lp > .01 ? e / lp : vec2(1., 0.);
-  float near = 1. / (1. - vp.z * .05), px = (1.1 + 1.6 * r.y) * (.4 + 1.4 * near) * uPx, hw = px * .5, ex = hw + 1.;
-  q.xy += vec2(-e.y, e.x) * aQ.y * ex / (uRes * .5) * q.w;
-  gl_Position = q;
-  vL = vec4(aQ.y * ex, hw, aQ.x * 3. + iD.w, 1. - smoothstep(7., 11., age));
-  vK = vec4(2., 1., r.z, aQ.x);
-  vKind = 0;
-}
-`
+      vertexShader,
+      fragmentShader
     })
     if (page.theme.medium === 3) WAX.splinters(this.mat, page)
+    page.ink?.splinters?.(this.mat, page)
+    if (this.mat.fragmentShader !== fragmentShader && this.mat.vertexShader === vertexShader) this.mat.defines.ONLY = 'SPLINTER' // a program of its own need not know how a house falls over
     this.mesh = new THREE.Mesh(g, this.mat)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 10.7
     page.scene.add(this.mesh)
+    if (this.mat.vertexShader === vertexShader) page.actors.add(this)
+  }
+  /** Before every picture: has anything been thrown since the last one, or taken back? */
+  act() {
+    const now = this.a.reduce((n, a) => n + a.version, 0)
+    if (now === this.seen) return
+    this.seen = now
+    const T = this.table.uBones.value.image.data
+    this.a.forEach(({ array }, k) => {
+      for (let i = 0; i < this.cap; i++) for (let j = 0; j < 4; j++) T[(i * 3 + k) * 4 + j] = array[i * 4 + j]
+    })
+    rewritten(this.table, 0, this.cap)
   }
   burst(x, y, z, n, size, vx, vy, vz, time) {
     const seed = (Math.random() * 1e9) | 0
@@ -332,7 +318,9 @@ void main() {
   }
   dispose() {
     this.page.scene.remove(this.mesh)
+    this.page.actors.delete(this)
     this.geo.dispose()
     this.mat.dispose()
+    this.table.uBones.value.dispose()
   }
 }

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { mp4 } from '../src/race/clip.js'
+import { Mp4, mp4 } from '../src/race/film/mp4.js'
 const has = (() => {
     try {
       execFileSync('ffprobe', ['-version'], { stdio: 'ignore' })
@@ -193,4 +193,29 @@ test('a picture header with its first byte written twice is put right', () => {
     assert.deepEqual(a, good)
     assert.deepEqual(b, good)
   })
+})
+test('a long film leaves memory half a second at a time, and is the same film', { skip: !has }, async () => {
+  ff(
+    ...['-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=30:d=7.3', '-f', 'lavfi', '-i', 'sine=f=300:d=7.3:r=48000', '-ac', '2'],
+    ...['-c:v', 'libx264', '-bf', '2', '-pix_fmt', 'yuv420p', '-c:a', 'aac', at('h.mp4')]
+  )
+  const v = apart(at('h.mp4'), 'v'),
+    a = apart(at('h.mp4'), 'a'),
+    t0 = Math.min(...v.map((s) => s.t)),
+    info = { description: inside(at('h.mp4'), 'avcC') },
+    file = new Mp4({ W: 160, H: 120, fps: 30, codec: 'avc1.640028' }, { samples: a, codec: 'mp4a.40.2', info: {}, rate: 48000 })
+  let most = 0
+  for (const s of v) {
+    file.picture({ ...s, t: s.t - t0 })
+    most = Math.max(most, file.waiting.length)
+  }
+  assert.ok(most < 15, `${most} pictures waiting`)
+  const f = await save('i.mp4', file.finish(info)),
+    s = probe(f, '-show_streams', '-show_format')
+  assert.deepEqual(md5(f, '0:v'), md5(at('h.mp4'), '0:v'))
+  assert.equal(+s.streams[1].nb_frames, a.length)
+  assert.ok(Math.abs(+s.format.duration - 7.3) < 0.1)
+  const quiet = probe(await save('j.mp4', file.finish(info, true)), '-show_streams').streams
+  assert.equal(quiet.length, 1, 'the same film without its sound')
+  assert.deepEqual(md5(at('j.mp4'), '0:v'), md5(at('h.mp4'), '0:v'))
 })

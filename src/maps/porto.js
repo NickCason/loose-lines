@@ -4,6 +4,10 @@ import { build } from './porto/town.js'
 import { FIGURES } from './porto/folk.js'
 import { PAL } from './porto/palette.js'
 import { MOVERS } from './porto/life.js'
+import { lanterns } from './porto/night.js'
+import { HUNT } from './porto/hunt.js'
+import { pupils } from './porto/cat.js'
+import { PEN } from '../weather/presets.js'
 
 export default {
   id: 'porto',
@@ -23,8 +27,41 @@ export default {
   height,
   surface,
   figures: FIGURES,
-  movers: MOVERS,
+  movers: { ...MOVERS, ...HUNT },
+  giant: { name: 'the cat', wakes: 'THE CAT IS UP' },
+  noise: {
+    stone: ['SBAM', 'PATATRAC', 'CRASC', 'BUM', 'SBRANG'],
+    wood: ['CRAC', 'STOC', 'SCRICC', 'TUNC'],
+    metal: ['CLANG', 'SDENG', 'BLONG'],
+    glass: ['CRISC', 'TINTIN', 'SPLINC'],
+    paper: ['STRAP', 'FRUSC'],
+    cloth: ['FLOP', 'SVOLAZZ', 'PUF'],
+    foliage: ['FRUSC', 'SFRASC'],
+    fruit: ['SPLAT', 'CIAC', 'SQUISC'],
+    water: ['CIAFF', 'SPLASC', 'PLUF'],
+    bell: ['DON DON', 'DLIN DLON'],
+    car: ['TOC', 'SBOTT', 'BONC']
+  },
   build,
+  // the same town in another light: src/weather/moods.js
+  moods: {
+    night: {
+      ...PEN.night,
+      name: 'Festa',
+      line: 'Everybody is up. Somebody lit the lanterns.',
+      build: lanterns,
+      shape: 'cat', // one rocket in five has ears
+      // they go up from boats out in the harbour
+      launch: [
+        [-150, -70],
+        [-40, -110],
+        [70, -120],
+        [170, -40]
+      ]
+    },
+    rain: { ...PEN.rain, name: 'Rain', line: 'It stops for the last lap. The cat insisted.' },
+    evening: { ...PEN.evening, name: 'Evening', build: pupils }
+  },
   theme: {
     medium: 0,
     sun: [0.5, 0.7, -0.56],

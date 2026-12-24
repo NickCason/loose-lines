@@ -25,8 +25,13 @@ export class Pause {
       u.sound('select')
       u.again()
     })
+    this.enough = add('That is our page', () => {
+      u.sound('stamp')
+      g().resume()
+      g().session.enough()
+    })
     this.flip = add('Flip-book', () => u.watch())
-    add('Look round', () => {
+    this.round = add('Look round', () => {
       u.sound('page')
       u.show('photo', {}, true)
     })
@@ -40,6 +45,9 @@ export class Pause {
     })
   }
   open() {
+    const two = this.ui.game.session.people > 1
+    this.enough.style.display = two ? '' : 'none'
+    this.round.style.display = two ? 'none' : '' // there are two pictures to look round in
     this.flip.style.display = this.ui.watchable ? '' : 'none'
     return this.first
   }

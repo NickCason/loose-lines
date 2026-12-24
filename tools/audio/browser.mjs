@@ -137,14 +137,15 @@ for (const name of (only.length ? only : Object.keys(SCENES)).filter((k) => k in
 if (!only.length || only.includes('join'))
   console.log(
     await p.evaluate(async () => {
+      const { mend } = await import('/src/audio/index.js')
       const out = [],
         index = await (await fetch('/audio/music.json')).json()
       for (const sr of [48000, 44100])
         for (const id in index)
-          for (const f of index[id].stems) {
+          for (const f of index[id].stems.filter((f) => f.endsWith('.m4a'))) {
             const m = index[id],
               c = new OfflineAudioContext(2, sr * 3, sr),
-              buf = await c.decodeAudioData(await (await fetch('/audio/' + f)).arrayBuffer()),
+              buf = mend(await c.decodeAudioData(await (await fetch('/audio/' + f)).arrayBuffer()), m),
               s = c.createBufferSource()
             s.buffer = buf
             s.loop = true

@@ -25,7 +25,8 @@ export default {
     ['SHARPENED DAILY', [0.02, 0.32, 2.4], [1.15, 2.5]]
   ],
   // the plumb line in the set square: it knows which way is down
-  move: 'if (b == 7) p = rx(p, uPiv[7], .24 * sin(t * 3.7) + .07 * sin(t * 9.1));',
+  // the plumb bob swings on its string
+  move: (S, piv, t) => S.x(7, piv[7], 0.24 * Math.sin(t * 3.7) + 0.07 * Math.sin(t * 9.1)),
   draw(g, R) {
     const d = R.dark,
       pen = { wob: 0.15, over: 0.06, dbl: 0 },

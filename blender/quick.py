@@ -1,5 +1,5 @@
-"""Fast look at the car without Blender: numpy z-buffer, true normals, clay / horizon reflection / zebra / colour. Seconds on one thread.
-  python quick.py gloss chase,front34,side,top,front,rear [--w 800] [--ss 2] [--cols 2] [--name q] [--q 1]
+"""Fast look at a car without Cycles: numpy z-buffer, true normals, clay / horizon reflection / zebra / colour. Seconds on one thread.
+  python quick.py ray gloss,clay chase,front34,side,top,front,rear [--w 800] [--ss 2] [--cols 2] [--name x] [--q 1] [--glass]     -> shots/car/
 Reflections are of the world only (no self reflection), which is what a surfacing check needs."""
 
 import os, sys, time
@@ -7,15 +7,13 @@ import os, sys, time
 sys.dont_write_bytecode = True
 for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ.setdefault(k, '2')
-import numpy as np, cv2, importlib
+import numpy as np, cv2
 
 cv2.setNumThreads(2)
 T0 = time.time()
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import car
-
-A = np.array
+from shop import A, COL, VIEWS, arg, load
 
 
 def merge(parts):
@@ -33,7 +31,7 @@ def merge(parts):
 
 def gbuf(G, view, W, Hh):
     V, N, F, M, names = G
-    p, t, fov = car.VIEWS[view]
+    p, t, fov = VIEWS[view]
     p = A(p, float)
     t = A(t, float)
     fw = t - p
@@ -128,11 +126,11 @@ def ground(parts_V, c):
     return np.where(ok, SH['g'][a.astype(int).clip(0, 399), b.astype(int).clip(0, 299)], 0)
 
 
-COL = {k: A(v[0]) for k, v in car.COL.items()}
-COL['lamp_front!'] = A([3.0, 2.9, 2.6])
-COL['lamp_rear'] = A([0.9, 0.03, 0.02])
-COL['rubber'] = A([0.05, 0.05, 0.05])
-COL['carbon'] = A([0.045, 0.045, 0.05])
+INKS = {k: A(v[0]) for k, v in COL.items()}
+INKS['lamp_front!'] = A([3.0, 2.9, 2.6])
+INKS['lamp_rear'] = A([0.9, 0.03, 0.02])
+INKS['rubber'] = A([0.05, 0.05, 0.05])
+INKS['carbon'] = A([0.045, 0.045, 0.05])
 
 
 def shade(G, view, mode, W, Hh):
@@ -177,7 +175,7 @@ def shade(G, view, mode, W, Hh):
             c[m] = ((0.55 + 0.45 * F[m]) * E[m] if paint or gl else 0.10 * dif[m] if nm != 'gap' else 0.01 + 0 * dif[m])[:, None]
         else:
             g = 1.0 if paint or gl or 'lamp' in nm else 0.35
-            c[m] = COL[nm] * dif[m][:, None] * 1.25 + (F[m] * E[m] * g * ao[m] ** 0.5)[:, None] if nm != 'gap' else 0.004
+            c[m] = INKS[nm] * dif[m][:, None] * 1.25 + (F[m] * E[m] * g * ao[m] ** 0.5)[:, None] if nm != 'gap' else 0.004
     img[hit] = c
     return img.reshape(Hh, W, 3)
 
@@ -197,12 +195,10 @@ def sheet(G, mode, views, w=800, ss=1.0, cols=2, name='q'):
 
 
 if __name__ == '__main__':
-    parts, info = car.build(car.arg('--q', 1.0))
-    parts = [p for p in parts if p[1] != 'glass' or '--glass' in sys.argv]
+    words = ' '.join(sys.argv[1:]).split('--')[0].split()
+    name, modes, views = words + ['ray', 'clay', 'chase,front34,side,top,front,rear'][len(words) :]
+    parts = [p for p in load(name).make(arg('--q', 1.0), 1.0) if p[1] != 'glass' or '--glass' in sys.argv]
     print('built %.1fs' % (time.time() - T0))
-    a = [x for x in sys.argv[1:3] if not x.startswith('--')]
-    modes = (a[0] if a else 'clay').split(',')
-    views = (a[1] if len(a) > 1 else 'chase,front34,side,top,front,rear').split(',')
     G = merge(parts)
-    for m in modes:
-        sheet(G, m, views, car.arg('--w', 800), car.arg('--ss', 1.0), car.arg('--cols', 2), car.arg('--name', 'q'))
+    for m in modes.split(','):
+        sheet(G, m, views.split(','), arg('--w', 800), arg('--ss', 1.0), arg('--cols', 2), arg('--name', name))

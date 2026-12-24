@@ -25,7 +25,7 @@ export default {
     ['STILL ATTACHED', [0, 1.5, -2.2], [2.05, -2.0]],
     ['A FLICK OF THE WRIST', [0.5, 0.45, -2.5], [1.2, -3.3]]
   ],
-  move: 'if (b == 7) { float s = max(0., uPiv[7].z - p.z); p.x += .15 * s * sin(s * 4.6 - t * 12.); p.y += .10 * s * sin(s * 3.9 - t * 9.5 + 1.) + .05 * s; }',
+  scarf: -0.4, // where it is tied; how it flies: waving() in src/ink/cast.js
   draw(g, R) {
     const d = R.dark,
       pen = { wob: 0.3, over: 0.03, dbl: 0 },

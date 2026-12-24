@@ -135,6 +135,7 @@ export class World {
     }
     this.chunks.set(-2, this.moveChunk)
     this.movers = []
+    this.decks = []
     this.flocks = []
     this.nibs = []
     this._terrain()
@@ -283,12 +284,35 @@ export class World {
   }
   /**
    * Make objects move by the clock. ids: one object id or several that move as one (create them with g.object({ moving: true, solid: false, ... })). key: which function of the map's `movers` drives them.
+   * wait: [cue, from, to]: it only moves between so many seconds after that cue, and costs nothing before and after. (Where it is then, its function says all the same. Such a thing has no trigger, hit or beat of its own.)
    * pivot: [x,y,z] in world metres that they turn about. trigger: { x, z, r, speed, again, sound, pop, score } sets `since` running when the player comes within r. hit: { r, h, hp, at, kind } makes it something cars run into. p: any numbers the function wants.
    */
-  mover(ids, key, { pivot, trigger = null, hit = null, p = null, range = 260, always = false, beat = null } = {}) {
+  mover(ids, key, { pivot, trigger = null, hit = null, p = null, range = 260, always = false, beat = null, wait = null } = {}) {
     ids = [].concat(ids)
     const o = this.objs[ids[0]]
-    this.movers.push({ ids, key, pivot: pivot || [o.x, o.y, o.z], trigger, hit, p, range, always, beat })
+    this.movers.push({ ids, key, pivot: pivot || [o.x, o.y, o.z], trigger, hit, p, range, always, beat, wait })
+  }
+  /** A trigger with nothing to move, known by its name. It can make noises, blow things up and raise ramps by itself (then: see steps() in src/race/movers.js), and any mover can ask when it went off: (t, since, p, o, M) => M.cues[name].at (-1: not yet). */
+  cue(name, trigger) {
+    this.movers.push({
+      ids: [],
+      cue: name,
+      key: '_cue',
+      pivot: [trigger.x, 0, trigger.z],
+      trigger,
+      hit: null,
+      p: null,
+      range: 0,
+      always: false,
+      beat: null
+    })
+  }
+  /**
+   * Something to drive on that hangs in the air: a roof, a plank, an awning. x z is the middle of its near end and yaw the way along it; y0 and y1 are the heights of its two ends in world metres. The kit draws nothing: draw what is there.
+   * on: ids of the objects that carry it (if one of them breaks, nobody can stand there any more). bounce: m/s that it throws a car up with. A car gets on from above, or from the ground where its edge is low enough for a wheel.
+   */
+  deck({ x, z, yaw = 0, len, w, y0, y1 = y0, on = [], bounce = 0 }) {
+    this.decks.push({ x, z, yaw, len, w, y0, y1, on: [].concat(on), bounce })
   }
   /** A gold pen nib to be found: five per map, in places that take some finding or some nerve (roofs, tunnels, behind breakable walls, over jumps). y: height of its middle; default just above the ground. */
   nib(x, z, y = this.ground(x, z) + 1.2) {
@@ -461,8 +485,7 @@ export class World {
       names = [''],
       nameId = new Uint16Array(n),
       shadow = [],
-      sx = -this.sun[0] / this.sun[1],
-      sz = -this.sun[2] / this.sun[1]
+      sunAt = this.map.sunAt || (() => this.sun) // a map may have a different hour in every corner
     for (let i = 1; i < n; i++) {
       const o = this.objs[i],
         t = i * OBJ_TEX * 4,
@@ -518,10 +541,13 @@ export class World {
         if (j < 0) j = names.push(o.name) - 1
         nameId[i] = j
       }
-      if (has && !o.moving && o.y1 - gy > 0.35) {
+      if (has && !o.moving && o.shade && o.y1 - gy > 0.35) {
         const pts = [],
           hh = o.y1 - gy,
           h0 = Math.max(0, o.y0 - gy),
+          [lx, ly, lz] = sunAt(o.x, o.z),
+          sx = -lx / ly,
+          sz = -lz / ly,
           uc = (o.u0 + o.u1) / 2,
           vc = (o.v0 + o.v1) / 2,
           uh = (o.u1 - o.u0) / 2,
@@ -547,7 +573,7 @@ export class World {
     const chunks = [],
       move = [tex.buffer, solids.buffer, nameId.buffer]
     for (const c of this.chunks.values()) {
-      if (c.far && !c.fill.some((f) => f.n) && !c.line.some((f) => f.n) && !c.mist?.n) continue
+      if (c.far && !c.fill.some((f) => f.n) && !c.line.some((f) => f.n) && !c.tint.n && !c.mist?.n) continue
       const F = new Fill(
           Math.max(
             4,
@@ -611,6 +637,7 @@ export class World {
     }
     const sh = new Float32Array(shadow)
     move.push(sh.buffer, this.h.buffer, this.surf.buffer, this.edge.buffer)
+    if (this.plates) move.push(this.plates.buffer) // pictures of the land that a map gives its own style (docs/INK.md)
     return {
       data: {
         id: this.map.id,
@@ -636,9 +663,11 @@ export class World {
         walls: this.extraSolids,
         people: this.people,
         movers: this.movers,
+        decks: this.decks,
         flocks: this.flocks,
         nibs: this.nibs,
         spots: this.spots,
+        plates: this.plates,
         stats: {
           objects: n,
           vertices: chunks.reduce((a, c) => a + c.pos.length / 3, 0),

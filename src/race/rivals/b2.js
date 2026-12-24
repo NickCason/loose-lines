@@ -28,7 +28,10 @@ export default {
     ["SOMEBODY'S THUMB", [0.8, 1.08, -1.3], [1.55, -2.9]]
   ],
   // the organ plays
-  move: 'p.y += .07 * abs(sin(t * 7.5 + float(b) * 2.1));',
+  // the organ pipes hop, a third of them at a time
+  move(S, piv, t) {
+    for (const b of [7, 8, 9]) S.push(b, 0, 0.07 * Math.abs(Math.sin(t * 7.5 + b * 2.1)), 0)
+  },
   draw(g, R) {
     const d = R.dark,
       pen = { wob: 1.1, over: 0.06, dbl: 0 },

@@ -292,3 +292,4 @@ export function icecream(g, r, h, i) {
     }
   )
 }
+export { beds }

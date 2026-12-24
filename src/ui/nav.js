@@ -68,7 +68,9 @@ export class Nav {
   /** Tab, a tap or a mouse can move the focus too: what has it is what Enter means. */
   follow(e) {
     const b = e.target?.closest?.(LIST)
-    if (b && this.root?.contains(b)) this.now = b
+    if (!b || !this.root?.contains(b)) return
+    this.now = b
+    for (const x of this.root.querySelectorAll('.sel')) if (x !== b) x.classList.remove('sel')
   }
   stop(e) {
     e.preventDefault()
@@ -138,9 +140,15 @@ export class Nav {
   }
   /** Game pads have no events: look once a frame. */
   frame(dt) {
-    if (!this.root || !navigator.getGamepads) return
-    const g = [...navigator.getGamepads()].find((p) => p && p.connected && p.mapping === 'standard')
-    if (!g) return
+    if (!navigator.getGamepads) return
+    const all = [...navigator.getGamepads()].filter((p) => p?.connected),
+      g = all.find((p) => p.mapping === 'standard'),
+      down = all.some((p) => p.buttons.some((b) => b.pressed)),
+      { game } = this.ui
+    // a browser lets no sound out before somebody has pressed something, and a pad's button counts. For everything else main.js listens
+    if (down && !this.down) game?.audio?.unlock().then(() => game.save())
+    this.down = down
+    if (!g || !this.root) return
     const x = (g.buttons[15].pressed ? 1 : 0) - (g.buttons[14].pressed ? 1 : 0) || (Math.abs(g.axes[0]) > 0.6 ? Math.sign(g.axes[0]) : 0),
       y = (g.buttons[13].pressed ? 1 : 0) - (g.buttons[12].pressed ? 1 : 0) || (Math.abs(g.axes[1]) > 0.6 ? Math.sign(g.axes[1]) : 0),
       P = this.pad

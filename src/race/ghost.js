@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { heroOf } from '../car/pencil.js'
 import { clamp, hashStr, smooth, wrapPi } from '../core/math.js'
 import { HEAD } from '../ink/glsl.js'
 import { INK_LINES_FS, INK_LINES_VS } from '../ink/glsl3.js'
@@ -10,12 +11,25 @@ import { INK_LINES_FS, INK_LINES_VS } from '../ink/glsl3.js'
  *
  * For the interface: every sixth of a lap the event 'split' { d, best, k, of: 6, t }: d seconds behind your best (negative: ahead), best: is this quicker than it was then? k = 6 is the finish line. There is no 'split' until there is a lap to compare with.
  *   session.ghost.best     seconds of the lap you are driving against, or null
+ *   session.ghost.guest    somebody else's lap that came in a link (post.js), or null: { t, who, flying, colour, ... }. Then that is the one you drive against, all the time; your own best laps are kept as always.
+ *                          Before a flying lap of theirs, your first one is a lap behind them: they go ahead at your pace and show the way. From the second on it counts
+ *   and the event 'beaten' { who, by }     by: seconds you were quicker than the guest, each time you are
  */
 const SIX = 6,
   ROW = 11,
   KEY = 'loose-lines-trace-',
   MOST = 2000 // bytes per moment: x y z heading in two each, pitch roll steering in one; at most so many moments, so that both laps fit in 60 kB
-const curve = (a, b, c, d, u) => b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)))
+/** Where the laps of a sheet are kept: apart for every weather, or nobody would ever beat the dry ones in the snow. */
+const place = (id, mood) => KEY + id + (mood ? ':' + mood : '')
+/** What is kept of a sheet: { first, flying }, as Lap.pack() made them. In private mode, or if it is nonsense: nothing. */
+export function kept(id, mood) {
+  try {
+    return JSON.parse(localStorage.getItem(place(id, mood))) || {}
+  } catch {
+    return {}
+  }
+}
+export const curve = (a, b, c, d, u) => b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)))
 
 /** One lap, thirty moments a second, fifteen when it is a long one. */
 export class Lap {
@@ -28,18 +42,37 @@ export class Lap {
   static from(tape, a, b, splits, road) {
     const S = tape.S,
       D = S.data,
-      K = Lap.scale(D),
       i0 = Math.max(tape.first, Math.ceil((a - tape.t0) * 30 - 1e-3)),
       i1 = Math.min(tape.n, Math.floor((b - tape.t0) * 30 + 1e-3)),
       every = Math.ceil((i1 - i0) / MOST),
       n = Math.floor((i1 - i0) / every) + 1,
-      bytes = new Uint8Array(n * ROW),
-      v = new DataView(bytes.buffer),
       o = [{}]
     if (n < 60) return null
+    return Lap.write(
+      D,
+      n,
+      (i) => {
+        tape.view((i0 + i * every) / 30, o, 1)
+        return o[0]
+      },
+      {
+        t: b - a,
+        off: i0 / 30 - (a - tape.t0),
+        rate: 30 / every,
+        s: splits.slice(0, SIX),
+        air: S.tools.flights(a, b),
+        car: S.hero.car.id,
+        road
+      }
+    )
+  }
+  /** A lap of n moments on the sheet D. at(i): where the car is at moment i. more: everything else there is to know about it. */
+  static write(D, n, at, more) {
+    const K = Lap.scale(D),
+      bytes = new Uint8Array(n * ROW),
+      v = new DataView(bytes.buffer)
     for (let i = 0; i < n; i++) {
-      tape.view((i0 + i * every) / 30, o, 1)
-      const p = o[0],
+      const p = at(i),
         q = i * ROW
       v.setUint16(q, clamp((p.x - D.x0) * K, 0, 65535), true)
       v.setInt16(q + 2, clamp(p.y * 100, -32767, 32767), true)
@@ -49,17 +82,7 @@ export class Lap {
       v.setInt8(q + 9, clamp(p.roll * 160, -127, 127))
       v.setInt8(q + 10, clamp(p.wheelA * 180, -127, 127))
     }
-    return new Lap({
-      t: b - a,
-      off: i0 / 30 - (a - tape.t0),
-      rate: 30 / every,
-      s: splits.slice(0, SIX),
-      road,
-      bytes,
-      x0: D.x0,
-      z0: D.z0,
-      k: K
-    })
+    return new Lap({ ...more, bytes, x0: D.x0, z0: D.z0, k: K })
   }
   static scale(D) {
     return 65535 / (Math.max(D.nx, D.nz) * 64)
@@ -76,6 +99,8 @@ export class Lap {
       off: +this.off.toFixed(4),
       rate: this.rate,
       s: this.s.map((x) => +x.toFixed(3)),
+      air: this.air,
+      car: this.car,
       road: this.road,
       q: btoa(s)
     }
@@ -133,25 +158,43 @@ export class Lap {
 }
 
 export class Ghost {
-  constructor(S) {
+  /** guest: makes the lap of somebody else out of the session, if one has come (post.js). */
+  constructor(S, guest = null) {
     this.S = S
     this.road = Lap.roadOf(S)
+    this.guest = guest?.(S) ?? null
+    this.half = null // when the first lap was well under way
     this.first = this.flying = null
     this.laps = []
     this.splits = []
     this.k = 0
     this.p = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, wheelA: 0, gone: 0 }
     this.alpha = 0
+    const old = kept(S.map.id, S.map.mood?.id)
     try {
-      const o = JSON.parse(localStorage.getItem(KEY + S.map.id) || '{}')
-      this.first = Lap.unpack(o.first, S)
-      this.flying = Lap.unpack(o.flying, S)
+      this.first = Lap.unpack(old.first, S)
+      this.flying = Lap.unpack(old.flying, S)
     } catch {
-      /* private mode, or nonsense: start with a clean sheet */
+      /* nonsense: start with a clean sheet */
     }
+  }
+  /** A guest who drove another car is drawn as that car. Only its shapes are needed. */
+  async ready() {
+    const { hero, page } = this.S,
+      car = this.guest?.car
+    if (!car || car.id === hero.car.id) return
+    const like = heroOf(page, car)
+    await like.load()
+    this.like = { root: like.root, hulls: like.hulls, wheelNodes: like.wheelNodes }
+    like.dispose()
+  }
+  /** As soon as the car is there, behind the loading cover: then its shaders are translated together with those of the sheet. */
+  begin() {
+    if (!this.scene) this._trace()
   }
   /** The lap to beat, for lap number n. */
   against(n) {
+    if (this.guest) return this.guest
     return n < 2 ? this.first || this.flying : this.flying || this.first
   }
   get best() {
@@ -164,11 +207,13 @@ export class Ghost {
     const S = this.S
     if (e === 'go') {
       this.laps.length = 0
+      this.half = null
       this._begin(1)
     } else if (e === 'lap') this._end(d.time)
     else if (e === 'finish' && S.mode === 'trace') this._end(S.times[S.times.length - 1])
     else if (e === 'undone') {
       const L = this.laps
+      if (this.half > S.time) this.half = null
       while (L.length > 1 && L[L.length - 1].t0 > S.time + 1e-6) {
         L.pop()
         const q = L[L.length - 1]
@@ -190,13 +235,14 @@ export class Ghost {
     const S = this.S
     this.k = 0
     this.splits = []
-    this.laps.push({ t0: S.time, n, lap: this.against(n), splits: this.splits })
+    this.laps.push({ t0: S.time, n, lap: this.against(n), leads: n < 2 && !!this.guest?.flying, splits: this.splits })
   }
   _end(time) {
     const S = this.S,
       now = this.laps[this.laps.length - 1]
     if (!now) return
     this._split(SIX, time)
+    if (this.guest && !now.leads && time < this.guest.t) S.emit('beaten', { who: this.guest.who, by: this.guest.t - time })
     const n = now.n,
       was = n < 2 ? this.first : this.flying
     if (this.splits.length === SIX && S.tape && (!was || time < was.t)) {
@@ -214,17 +260,22 @@ export class Ghost {
   step() {
     const S = this.S,
       x = this._into()
+    if (this.half === null && x > S.L * 0.3) this.half = S.time
     while (this.k < SIX - 1 && x >= ((this.k + 1) * S.L) / SIX) this._split(++this.k, S.lapT)
   }
   _split(k, t) {
     const S = this.S,
-      r = this.laps[this.laps.length - 1]?.lap
+      now = this.laps[this.laps.length - 1],
+      r = now?.leads ? null : now?.lap
     if (this.splits.length === k - 1) this.splits.push(t)
     if (r && r.s[k - 1] > 0) S.emit('split', { d: t - r.s[k - 1], best: t < r.s[k - 1], k, of: SIX, t })
   }
   _save() {
     try {
-      localStorage.setItem(KEY + this.S.map.id, JSON.stringify({ first: this.first?.pack(), flying: this.flying?.pack() }))
+      localStorage.setItem(
+        place(this.S.map.id, this.S.map.mood?.id),
+        JSON.stringify({ first: this.first?.pack(), flying: this.flying?.pack() })
+      )
     } catch {
       /* no room: it lives until the page is closed */
     }
@@ -234,17 +285,20 @@ export class Ghost {
   /** Trace the hero: the same shapes and pen lines, on other paper. */
   _trace() {
     const S = this.S,
-      H = S.hero,
+      H = this.like || S.hero,
       T = S.page.theme,
       night = T.medium === 2,
       C3 = (r, g, b) => new THREE.Vector3(r, g, b),
       P = S.page.u.uPaper.value,
       I = S.page.u.uInk.value,
+      his = this.guest?.colour, // a guest has a pencil in the colour of their car
       u = (this.u = {
-        ...H.u,
+        ...S.hero.u,
         uGhost: { value: 1 },
         uInkC: { value: night ? C3(1.45, 1.8, 1.65) : C3(I.x * 1.5 + 0.03, I.y * 1.5 + 0.03, I.z * 1.5 + 0.06) },
-        uPencil: { value: night ? C3(0.56, 0.97, 0.8) : C3(0.14, 0.28, 0.62) },
+        uPencil: {
+          value: his ? C3(...[16, 8, 0].map((b) => ((his >> b) & 255) / 255)) : night ? C3(0.56, 0.97, 0.8) : C3(0.14, 0.28, 0.62)
+        },
         uMilk: {
           value: night
             ? new THREE.Vector4(0.52, 0.72, 0.92, 0.31)
@@ -354,6 +408,22 @@ export class Ghost {
     this.shade.visible = false
     S.page.scene.add(this.shade)
   }
+  /** On the first lap a guest who came flying goes ahead, as far as one sees at your pace, and shows the way: where they are does not depend on the clock, but on where you are. At the end of the lap you are side by side. Returns which second of their lap that is. */
+  _leads(G, v, time) {
+    const { road, start, L } = this.S,
+      q = road.nearest(v.x, v.z, -1, _q, v.y)
+    let into = ((((q.s - start + L / 2) % L) + L) % L) - L / 2
+    if (into < 0 && this.half !== null && time >= this.half) into += L
+    const x = into + Math.min(14 + 0.5 * (v.speed || 0), (L - into) * 0.35),
+      D = G.done
+    let a = 0,
+      b = D.length - 1
+    while (b - a > 1) {
+      const m = (a + b) >> 1
+      D[m] > x ? (b = m) : (a = m)
+    }
+    return (a + clamp((x - D[a]) / (D[b] - D[a] || 1))) / G.rate
+  }
   /** Before the page is drawn: where is it now, and how much of it can be seen? v: the player's car as drawn. */
   place(time, v, cam) {
     const L = this.laps
@@ -365,23 +435,39 @@ export class Ghost {
       }
     const G = l?.lap
     this.alpha = 0
+    this.S.tools.traced(null)
     if (this.shade) this.shade.visible = false
     if (!this.S.hero.ready) return
-    if (!this.scene) {
-      this._trace()
+    if (!this.shown) {
+      this.shown = true
+      this.begin()
       this._lay({ ...this.p, x: v.x, y: v.y, z: v.z, yaw: v.yaw }, 0.012, false)
       return
-    } // the very first picture is made behind the loading cover: trace and compile there, not in the first corner
+    } // the very first picture is made behind the loading cover: there it is drawn for the first time, and not in the first corner
     if (!G) return
-    let t = time - l.t0
-    if (t > G.t + 2.6) return
-    this.alpha = 1 - smooth(G.t + 0.6, G.t + 2.5, t)
-    if (t > G.t) t = this.flying ? t - G.t : G.t
-    const p = (t < time - l.t0 && this.flying ? this.flying : G).at(t, this.p)
+    const on = this.guest?.flying ? this.guest : this.flying // after the line it goes on
+    let t = time - l.t0,
+      way = G
+    this.alpha = 1
+    if (l.leads) t = this._leads(G, v, time)
+    else if (t > G.t + 2.6) this.alpha = 0
+    else {
+      this.alpha = 1 - smooth(G.t + 0.6, G.t + 2.5, t)
+      if (t > G.t) {
+        if (on) way = on
+        t = on ? t - G.t : G.t
+      }
+    }
+    if (!this.alpha) return
+    const p = way.at(t, this.p)
     this.alpha *=
       smooth(2.0, 6.5, Math.hypot(p.x - v.x, p.y - v.y, p.z - v.z)) *
       smooth(2.2, 5, Math.hypot(p.x - cam.position.x, p.y - cam.position.y, p.z - cam.position.z))
     if (this.alpha < 0.01) return
+    if (this.S.tools.traced(p, t, way.air, this.alpha)) {
+      this.alpha = 0 // here it flew: a paper plane, on tracing paper
+      return
+    }
     this._lay(
       p,
       this.alpha,
@@ -430,7 +516,8 @@ export class Ghost {
     this.shade.material.dispose()
   }
 }
-const _e = new THREE.Euler(),
+const _q = {},
+  _e = new THREE.Euler(),
   _v = new THREE.Vector3(),
   SHELL = new Set([0, 1, 2, 4, 5, 7, 8, 9]) // what tracing paper shows of the car: paint, black parts, tyres, rims, lamps, glass
 const LINE_VS = INK_LINES_VS.replace('clamp(5.2 / -p.z, .35, 2.2)', 'clamp(6.5 / -p.z, .62, 2.2)') // from afar its lines stay thicker than the real car's: they are all there is of it

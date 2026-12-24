@@ -1,176 +1,145 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { file } from '../core/file.js'
+import { Arms } from './arms.js'
 import { HEAD } from '../ink/glsl.js'
 import { SHADOW } from '../ink/crayon.js'
 import { INK_LINES_VS, INK_LINES_FS } from '../ink/glsl3.js'
+import { FLEET, numbersOf, PAINTS } from './fleet.js'
+import { dye, KINDS, lacquer, stuff, words } from './lacquer.js'
+import { Livery } from './livery.js'
+import { Mirror } from './mirror.js'
+import { Stains } from './stains.js'
+import { facades, pigments, Strip } from './street.js'
 
+export { PAINTS }
+
+/** Fetched once and kept: the next sheet has the same car on it, and two players may have the same one. So have the shapes that are made from it: the fat shells of the contour, and the ribbons of the pen lines. */
+const files = new Map(),
+  shells = new WeakMap(),
+  ribbons = new WeakMap(),
+  streets = new WeakMap(),
+  fetched = (url, get) => {
+    if (!files.has(url)) {
+      const p = get(url)
+      files.set(url, p)
+      p.catch(() => files.delete(url))
+    }
+    return files.get(url)
+  },
+  model = (name) => fetched(file(`./car/${name}.glb`), (url) => new GLTFLoader().loadAsync(url))
+/** Send for a car before there is a page to draw it on. quality: that of the page. */
+export const order = ({ kind, model: name }, quality) => {
+  if (kind === 'finished') model(quality > 1 ? name : name + '_lo').catch(() => {})
+}
 const V3 = (h) => new THREE.Vector3(((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255)
-// kind: 0 paint 1 second paint 2 satin black 3 metal 4 rubber 5 rim 6 cloth 7 front lamp 8 rear lamp 9 glass 10 deep gap 11 helmet 12 harness webbing
-const KINDS = {
-  paint: 0,
-  paint2: 1,
-  carbon: 2,
-  metal: 3,
-  rubber: 4,
-  rim: 5,
-  fabric: 6,
-  lamp_front: 7,
-  lamp_rear: 8,
-  glass: 9,
-  gap: 10,
-  helmet: 11,
-  belt: 12
-}
-const VS =
-  HEAD +
-  /* glsl */ `
-in vec3 position, normal;
-#ifdef USE_COL
-in vec4 color;
-#endif
-uniform mat3 normalMatrix;
-uniform mat4 uCarInv;
-out vec3 vP, vN, vL;
-out vec4 vCol;
-void main() {
-  vec4 w = modelMatrix * vec4(position, 1.);
-  vP = w.xyz;
-  vN = normalize(mat3(modelMatrix) * normal);
-  vL = (uCarInv * w).xyz;
-#ifdef USE_COL
-  vCol = color;
-#else
-  vCol = vec4(1., 0., 0., 1.);
-#endif
-  gl_Position = projectionMatrix * viewMatrix * w;
-}
-`
-// A marker rendering come to life: deep colour, one hard sun, and a reflected world of sky, horizon line and passing street, all in the inks of the map it drives through.
-const FS =
-  HEAD +
-  /* glsl */ `
-in vec3 vP, vN, vL;
-in vec4 vCol;
-out vec4 o;
-uniform sampler2D uDepth, uShadow;
-uniform vec2 uView;
-uniform vec3 uPaint1, uPaint2, uRim, uEnvTop, uEnvLow, uEnvGround, uInkC, uPaperC, uShadeC, uGlowC;
-uniform float uNight, uBrake, uBoostK, uFlow, uGrain, uFlake, uSee, uGhost;
-uniform vec4 uLivery;
-uniform vec4 uCam;
-float away(float d) {
-  float z = d * 2. - 1.;
-  return 2. * uCam.x * uCam.y / (uCam.y + uCam.x - z * (uCam.y - uCam.x));
-} // metres from the eye. The car hides behind things at least a hand's breadth in front of it, so tyres never look sunk into a slope
-float cast1(vec2 p) {
-  return smoothstep(.3, .7, texture(uShadow, (p - uP0.xy) * uP0.zw).r);
-}
-vec3 envAt(vec3 d, float rough) {
-  // Level 0 of the noise by hand: a reflection jumps from pixel to pixel, and the card would pick blurry copies in ragged patches.
-  float y = d.y, soft = .6 * min(fwidth(y), .25), az = atan(d.x, d.z) / 6.2831853, n = textureLod(uNoise, vec2(az * 3. + uFlow * .015, y * .6 + .2), 0.).r;
-  vec3 sky = mix(uEnvLow * 1.08, uEnvTop, smoothstep(.04, .62, y + (n - .5) * .16));
-  sky = mix(sky, vec3(1.) * (1. - uNight * .55), smoothstep(.60 - rough * .2, .66 + rough * .2, n) * .62 * (1. - uNight));
-  sky = mix(sky, uEnvTop * .72, smoothstep(.6, 1., y) * .5);
-  float u = az * 22. + uFlow * .22, i = floor(u), next = smoothstep(1. - min(fwidth(u), 1.), 1., u - i); // one house of the passing street, melting into the next over a pixel
-  float b = mix(textureLod(uNoise, vec2(i * .137, .37), 0.).r, textureLod(uNoise, vec2((i + 1.) * .137, .37), 0.).r, next), h = .03 + .30 * b * b;
-  float st = smoothstep(h + .010 + rough * .12 + soft, h - .010 - rough * .12 - soft, y) * smoothstep(-.03, .0, y);
-  vec3 wall = mix(uEnvGround, uEnvLow, .25 + .35 * fract(b * 7.3)) * .62;
-  sky = mix(sky, wall, st * .85);
-  vec3 gr = mix(uEnvGround * .80, uEnvGround * .42, smoothstep(0., -.7, y));
-  float w = .012 + rough * .22 + soft;
-  vec3 c = mix(gr, sky, smoothstep(-w, w, y));
-  return mix(c, uInkC * .5, smoothstep(.055 + rough * .1, .0, abs(y + .022)) * .8 * (1. - rough));
-}
-vec3 L(vec3 c) {
-  return c * c * (c * .305306 + .682171) + c * .012523;
-} // screen colour -> light
-void main() {
-  if (away(gl_FragCoord.z) > away(texture(uDepth, gl_FragCoord.xy / uView).r) + .24) discard;
-  vec3 n = normalize(vN), v = normalize(cameraPosition - vP);
-  if (!gl_FrontFacing) n = -n;
-  float ao = vCol.r, edge = vCol.g, nv = clamp(dot(n, v), 0., 1.), nl = dot(n, uSun), sun = (1. - cast1(vP.xz) * .86) * mix(1., .10, uNight);
-  vec3 r = reflect(-v, n);
-  float F = pow(1. - nv, 5.), rs = max(dot(r, uSun), 0.);
-  vec3 up = L(mix(uEnvLow, uEnvTop, .45)), dn = L(uEnvGround), amb = mix(dn * .55, up, smoothstep(-.7, .9, n.y)) * (.35 + .65 * ao) * mix(.82, .55, uNight);
-  float dl = max(nl, 0.) * sun * ao;
-  vec3 S = vec3(1.95, 1.86, 1.70), c;
-  float al = 1.;
-#define ENV(rough) L(envAt(r, rough))
-#if KIND < 2
-  vec3 base = L(KIND == 0 ? uPaint1 : uPaint2);
-  {
-    float m = max(base.r, max(base.g, base.b));
-    base = m * pow(base / max(m, 1e-3), vec3(1.25)) * 1.06;
-  }
-  float band = uLivery.w > .5 ? smoothstep(.0, .012, sin(dot(vL.zy, vec2(4.2, -5.6)) + 1.3) - .72) * step(.42, abs(vL.x)) : 0.;
-  if (KIND == 0) base = mix(base, L(uLivery.rgb), band);
-  float wrap = smoothstep(-.35, 1., nl) * sun;
-  c = base * (amb * .74 + S * (dl * .92 + wrap * .12));
-  float fl = texture(uNoise, vL.zy * 23. + vL.x * 19.).g;
-  c += base * S * (pow(rs, 7.) * .34 + pow(rs, 28.) * uFlake * .9 * step(.80, fl)) * sun; // colour, then the glow and sparkle under the lacquer
-  float k = clamp(.030 + .92 * F + .035 * (1. - nv), 0., 1.) * (.3 + .7 * ao);
-  vec3 e = ENV(0.);
-  float el = dot(e, vec3(.3, .55, .15));
-  c = c * (1. - k) + e * k * (1.05 + 1.5 * smoothstep(.45, 1., el));
-  c += S * (smoothstep(.9945, .9978, rs) * 2.6 + pow(rs, 160.) * .7) * sun;
-  c += edge * (.07 + .26 * max(nl, 0.) * sun) * up;
-#elif KIND == 2
-  float wv = texture(uNoise, vL.zy * 9.).g;
-  c = vec3(.012, .012, .014) * (.6 + .8 * wv) * (amb * 2.4 + S * dl * 1.6);
-  c += ENV(.5) * (.028 + .42 * F) * (.4 + .6 * ao) + S * pow(rs, 22.) * .10 * sun + edge * .05 * up;
-#elif KIND == 3 || KIND == 5
-  vec3 tint = KIND == 5 ? L(uRim) : vec3(.56, .57, .60);
-  c = ENV(.16) * tint * (1.25 + F) * (.25 + .75 * ao) + tint * (amb * .22 + S * dl * .22) + S * tint * pow(rs, 70.) * 1.8 * sun + edge * .08 * up;
-#elif KIND == 4
-  c = vec3(.014, .0135, .015) * (amb * 2.2 + S * dl * 1.7) + ENV(1.) * (.012 + .10 * F);
-#elif KIND == 6
-  c = vec3(.022, .021, .027) * (amb * 1.8 + S * dl);
-#elif KIND == 11
-  c = L(mix(uPaint2, vec3(.94), .15)) * (amb + S * dl * .6);
-  c = mix(c, ENV(.05) * 1.3, .05 + .7 * F);
-#elif KIND == 12
-  c = L(uPaint1) * .8 * (amb * .8 + S * dl * .45);
-#elif KIND == 7
-  c = mix(vec3(.012, .013, .016), ENV(0.) * 1.4, .10 + .7 * F);
-  c += vec3(1., .95, .82) * (vCol.b * (1.3 + uNight * 2.) + .10 + uNight * .7);
-#elif KIND == 8
-  c = vec3(.20, .004, .005) * (amb + .2) + ENV(0.) * (.05 + .6 * F);
-  c += vec3(1.5, .05, .03) * (uBrake * 1.25 + .10 + uNight * .30) * (.5 + .5 * nv);
-#elif KIND == 9
-  c = ENV(0.) * (.07 + .93 * F) * 1.5 + vec3(.004, .005, .007);
-  al = clamp(.55 + F * 1.2 + .15 * (1. - nv), 0., 1.) * uSee;
-  c += S * smoothstep(.994, .998, rs) * 2. * sun;
-  al = max(al, smoothstep(.994, .998, rs) * sun);
-#else
-  c = vec3(.0022, .0022, .003) + amb * .004;
-#endif
-  c = 1. - exp(-c * 1.28);
-  c = mix(1.055 * pow(max(c, 0.), vec3(.41667)) - .055, c * 12.92, step(c, vec3(.0031308)));
-  float tooth = texture(uNoise, gl_FragCoord.xy / 256.).g;
-  c *= 1. + (tooth - .5) * uGrain * .7;
-  o = vec4(mix(c, c * uPaperC * 1.03, .22), al * uGhost);
-}
-`
 const HULL_VS =
   HEAD +
   'in vec3 position, normal; void main() { vec4 w = modelMatrix * vec4(position, 1.); vec3 n = normalize(mat3(modelMatrix) * normal); vec4 v = viewMatrix * w; float k = (.0042 + -v.z * .00165) * uPx * (720. / uRes.y + .35); w.xyz += n * clamp(k, .006, .05); gl_Position = projectionMatrix * viewMatrix * w; }'
 
-export const PAINTS = [
-  { id: 'sanguine', name: 'Sanguine', c: 0xd8321f, c2: 0xf4efe2, rim: 0xc9a25a },
-  { id: 'prussian', name: 'Prussian', c: 0x163e7a, c2: 0xf2c230, rim: 0xd8dbe0 },
-  { id: 'viridian', name: 'Viridian', c: 0x0f6b52, c2: 0xf0e2c0, rim: 0xc9a25a },
-  { id: 'gamboge', name: 'Gamboge', c: 0xf2b21b, c2: 0x20222c, rim: 0x33343c },
-  { id: 'opera', name: 'Opera Rose', c: 0xe8468c, c2: 0xfaf4ea, rim: 0xf4f1ea },
-  { id: 'payne', name: "Payne's Grey", c: 0x3c4756, c2: 0xd8321f, rim: 0xb9bec8 },
-  { id: 'chinese', name: 'Chinese White', c: 0xf3f0e8, c2: 0xd8321f, rim: 0x2b2c34 },
-  { id: 'lamp', name: 'Lamp Black', c: 0x1b1b20, c2: 0xc9a25a, rim: 0xc9a25a }
-]
+/** A shape that brings no colours gets plain ones: open to the sky everywhere, no edges. */
+function plain(g) {
+  const n = g.attributes.position.count
+  if (!g.attributes.color)
+    g.setAttribute(
+      'color',
+      new THREE.BufferAttribute(
+        new Uint8Array(n * 4).map((_, i) => (i % 4 === 0 || i % 4 === 3 ? 255 : 0)),
+        4,
+        true
+      )
+    )
+  return g
+}
+/** The shells for these shapes: the same corners, with normals averaged across hard edges, so that a shell that grows has no gaps. Gives the map from shape to shell. */
+export function fatten(shapes) {
+  if ([...shapes].every((g) => shells.has(g))) return shells
+  const sum = new Map(),
+    key = (a, i) => `${Math.round(a.getX(i) * 2000)},${Math.round(a.getY(i) * 2000)},${Math.round(a.getZ(i) * 2000)}`
+  for (const { attributes } of shapes) {
+    const { position: p, normal: n } = attributes
+    for (let i = 0; i < p.count; i++) {
+      const k = key(p, i),
+        v = sum.get(k)
+      if (v) {
+        v[0] += n.getX(i)
+        v[1] += n.getY(i)
+        v[2] += n.getZ(i)
+      } else sum.set(k, [n.getX(i), n.getY(i), n.getZ(i)])
+    }
+  }
+  for (const g of shapes) {
+    const p = g.attributes.position,
+      a = new Float32Array(p.count * 3),
+      h = new THREE.BufferGeometry()
+    for (let i = 0; i < p.count; i++) {
+      const v = sum.get(key(p, i)),
+        l = Math.hypot(...v) || 1
+      a[i * 3] = v[0] / l
+      a[i * 3 + 1] = v[1] / l
+      a[i * 3 + 2] = v[2] / l
+    }
+    h.setAttribute('position', p)
+    h.setAttribute('normal', new THREE.BufferAttribute(a, 3))
+    if (g.index) h.setIndex(g.index)
+    shells.set(g, h)
+  }
+  return shells
+}
+
+/** A list of pen lines as one shape: every piece a flat ribbon that the shader turns to the reader. */
+export function ribbon(list) {
+  const a = [],
+    b = [],
+    s = [],
+    t = [],
+    ix = []
+  let n = 0
+  for (const l of list) {
+    const m = l.p.length / 3,
+      w = (l.w || 1) * (l.k === 'gap' ? 1.15 : 1),
+      P = Array.from({ length: m }, (_, i) => new THREE.Vector3().fromArray(l.p, i * 3).divideScalar(1000)),
+      round = m > 3 && P[0].distanceTo(P[m - 1]) < 0.002,
+      way = (i) => new THREE.Vector3().subVectors(P[i + 1], P[i]).normalize(), // of piece i
+      turn = (i) => {
+        // at point i: halfway between the piece before it and the piece after it
+        const before = i > 0 ? way(i - 1) : round ? way(m - 2) : way(0),
+          after = i < m - 1 ? way(i) : round ? way(0) : way(m - 2)
+        return before.add(after).normalize()
+      },
+      T = P.map((_, i) => turn(i))
+    for (let i = 0; i < m - 1; i++) {
+      for (const [e, q] of [
+        [0, -1],
+        [0, 1],
+        [1, -1],
+        [1, 1]
+      ]) {
+        a.push(...P[i])
+        b.push(...P[i + 1])
+        s.push(e, q, w, (i + e) / (m - 1))
+        t.push(...T[i + e])
+      }
+      ix.push(n, n + 1, n + 2, n + 2, n + 1, n + 3)
+      n += 4
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(a), 3))
+  g.setAttribute('aB', new THREE.BufferAttribute(new Float32Array(b), 3))
+  g.setAttribute('aS', new THREE.BufferAttribute(new Float32Array(s), 4))
+  g.setAttribute('aT', new THREE.BufferAttribute(new Float32Array(t), 3))
+  g.setIndex(n > 65535 ? new THREE.BufferAttribute(new Uint32Array(ix), 1) : ix)
+  return g
+}
 
 /** The hero: the one finished thing on the page. Drawn at full screen resolution over the sheet, hidden behind whatever the sheet says is nearer. */
 export class Hero {
-  constructor(page) {
+  /** car: which one, from fleet.js */
+  constructor(page, car = FLEET[0]) {
     this.page = page
+    this.car = car
+    this.T = numbersOf(car)
     this.root = new THREE.Group()
     this.scene = new THREE.Scene()
     this.scene.add(this.root)
@@ -185,25 +154,27 @@ export class Hero {
       uCam: F.uCam,
       uView: { value: new THREE.Vector2(1, 1) },
       uCarInv: { value: new THREE.Matrix4() },
-      uPaint1: { value: V3(PAINTS[0].c) },
+      uPaint1: { value: V3(PAINTS[0].c) }, // for whoever wants to know what colour it is
       uPaint2: { value: V3(PAINTS[0].c2) },
-      uRim: { value: V3(PAINTS[0].rim) },
+      ...words(),
       uEnvTop: { value: V3(T.envTop ?? T.skyTop) },
       uEnvLow: { value: V3(T.envLow ?? T.skyLow) },
       uEnvGround: { value: V3(T.envGround ?? T.surf.asphalt) },
       uInkC: { value: V3(T.medium === 2 ? 0x0b1d3d : T.ink) },
       uPaperC: { value: V3(T.medium === 2 ? 0xdfe8f5 : T.paper) },
-      uShadeC: { value: V3(T.shade) },
-      uGlowC: { value: V3(T.glow) },
       uNight: { value: T.medium === 2 ? 1 : 0 },
       uBrake: { value: 0 },
-      uBoostK: { value: 0 },
       uFlow: { value: 0 },
       uGrain: { value: T.grain * 0.8 },
       uFlake: { value: 0.6 },
-      uSee: { value: 1 },
+      uSee: { value: car.see ?? 1 },
       uGhost: { value: 1 },
-      uLivery: { value: new THREE.Vector4(1, 1, 1, 0) }
+      uCut: { value: new THREE.Vector3(99, 99, -99) },
+      uAxles: { value: new THREE.Vector2(1.36, -1.28) },
+      // for whoever makes the light (src/weather/): what the evening does to the colours of the street, and the lantern the car is passing under
+      uDusk: { value: new THREE.Vector3(1, 1, 1) },
+      uLamp: { value: new THREE.Vector4(1, 1, 1, 0) },
+      uLampAt: { value: new THREE.Vector3() }
     }
     this.hullMat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -214,11 +185,11 @@ export class Hero {
       blending: THREE.NoBlending,
       ...(T.medium === 3 ? page.pen : {}),
       vertexShader: T.medium === 3 ? HULL_VS.replace('clamp(k,', 'clamp(k * 1.9,') : HULL_VS,
-      fragmentShader: 'precision mediump float; out vec4 o; void main() { o = vec4(1., 1., 1., 1.); }'
+      fragmentShader: page.ink?.hull ?? 'precision mediump float; out vec4 o; void main() { o = vec4(1., 1., 1., 1.); }'
     })
     this.sh = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
-      page.make(HERO_SHADOW_VS, HERO_SHADOW_FS, {
+      page.make(HERO_SHADOW_VS, page.ink?.shadow ?? HERO_SHADOW_FS, {
         state: {
           transparent: true,
           depthWrite: false,
@@ -235,40 +206,44 @@ export class Hero {
         }
       })
     )
+    this.sh.material.uniforms = { ...page.u, uSpread: { value: new THREE.Vector2(2.9, 5.7) } }
     this.sh.frustumCulled = false
     this.sh.matrixAutoUpdate = false
     this.sh.renderOrder = 4.5
     page.scene.add(this.sh)
     this.parts = {}
+    this.shut = {}
+    /** the numbers of its materials */
+    this.stuff = stuff()
+    dye(this.u, this.stuff, PAINTS[0])
+    /** what the lacquer reflects: the real street on strong machines, a strip of paper with its houses on phones and on computers that had to coarsen the page, and an invented one where there is nothing but clean paper */
+    if (car.kind === 'finished' && page.data.objects >= 20 && !streets.has(page.data))
+      streets.set(page.data, facades(page.data, page.road, page.theme.surf))
+    const houses = car.kind === 'finished' ? streets.get(page.data) : null
+    this.street = !houses ? null : page.q < 2 ? new Strip(page, houses) : new Mirror(page)
+    /** and what it is splashed with */
+    this.stains = houses ? new Stains(page, pigments(houses, page.road, page.theme)) : null
+    /** and what somebody has drawn on it */
+    this.livery = new Livery(car.id, page)
+    Object.assign(this.u, this.street?.u, this.stains?.u, this.livery.u)
   }
-  _mat(kind, col, glass) {
-    const key = kind + (col ? 'c' : '')
-    return (
-      (this.cache ||= new Map()).get(key) ||
-      (this.cache.set(
-        key,
-        new THREE.RawShaderMaterial({
-          glslVersion: THREE.GLSL3,
-          uniforms: this.u,
-          vertexShader: VS,
-          fragmentShader: FS,
-          defines: { KIND: kind, ...(col ? { USE_COL: 1 } : {}) },
-          transparent: !!glass,
-          depthWrite: !glass,
-          side: kind === 6 || kind === 2 || kind === 10 ? THREE.DoubleSide : THREE.FrontSide
-        })
-      ),
-      this.cache.get(key))
-    )
+  /** kind: what a part is made of. door: 'door_L' or 'door_R' for the lacquer on a door, which has to know how far that door is open. */
+  _mat(kind, door = '') {
+    const all = (this.cache ||= new Map()),
+      key = kind + door
+    if (!all.has(key))
+      all.set(key, lacquer(this.u, this.page.q > 1, kind, this.stuff[kind], (this.shut[door] ||= { value: new THREE.Matrix4() })))
+    return all.get(key)
   }
-  /** Phones get the lighter model if there is one. */
-  async load(url = './car/ray.glb', inkUrl = './car/ray_ink.json') {
-    const L = new GLTFLoader(),
-      light = url.replace('.glb', '_lo.glb')
-    let g = null
-    for (const u of this.page.q < 2 ? [light, url] : [url, light]) {
+  /** Phones get the lighter model if there is one. A car whose files are not there is replaced by the first one. */
+  async load() {
+    const any = (name) => (this.page.q > 1 ? [name, name + '_lo'] : [name + '_lo', name]).map((file) => [name, file])
+    let g = null,
+      name = ''
+    for (const [car, f] of [...any(this.car.model), ...any(FLEET[0].model)]) {
       try {
-        g = await L.loadAsync(file(u))
+        g = await model(f)
+        name = car
         break
       } catch {
         /* try the next */
@@ -278,18 +253,30 @@ export class Hero {
       this._stand()
       return this
     }
-    const src = g.scene,
+    if (name !== this.car.model) console.warn(`no model for ${this.car.model} yet: this is ${name}`)
+    const src = g.scene.clone(true),
       ex = { ...src.userData, ...(src.children[0]?.userData || {}), ...(g.asset?.extras || {}) }
-    this.wheels = ex.wheels || { F: [0.86, 0.34, 1.36, 0.34, 0.285], R: [0.87, 0.365, -1.28, 0.365, 0.36] }
+    this._measure(ex.wheels, ex.size)
+    this.swing = ex.doors ?? [1.18, 0.22]
     this._adopt(src)
+    this.livery.fit(
+      this.shell(['body', 'door_L', 'door_R', 'wing']).filter((q) => q.paint),
+      (this.wheels.F[2] + this.wheels.R[2]) / 2
+    )
     try {
-      const j = await (await fetch(file(inkUrl))).json()
-      this._lines(j.parts)
+      this._lines((await fetched(file(`./car/${name}_ink.json`), async (url) => (await fetch(url)).json())).parts)
     } catch {
       /* the car is fine without its pen lines */
     }
     this.ready = true
     return this
+  }
+  /** wheels: { F, R }, each [x, y, z, radius, width] of the left one; size: [length, width, height] */
+  _measure(wheels = { F: [0.86, 0.34, 1.36, 0.34, 0.285], R: [0.87, 0.365, -1.28, 0.365, 0.36] }, size = [4.82, 2.14, 1.2]) {
+    this.wheels = wheels
+    this.size = size
+    this.u.uAxles.value.set(wheels.F[2], wheels.R[2])
+    this.sh.material.uniforms.uSpread.value.set(size[1] + 0.76, size[0] + 0.88)
   }
   _adopt(src) {
     src.updateMatrixWorld(true)
@@ -315,12 +302,13 @@ export class Hero {
       if (n && !found[n]) found[n] = o
     })
     this.wheelNodes = []
-    const dress = (o) => {
+    const dress = (o, part = '') => {
       o.traverse((m) => {
         if (!m.isMesh) return
-        const k = KINDS[(m.material?.name || '').replace(/[._]\d+$/, '')] ?? 2
-        m.material = this._mat(k, !!m.geometry.attributes.color, k === 9)
-        m.renderOrder = k === 9 ? 5 : 0
+        const k = KINDS[(m.material?.name || '').replace(/[._]\d+$/, '')] ?? KINDS.carbon
+        plain(m.geometry)
+        m.material = this._mat(k, k <= KINDS.paint2 ? part : '')
+        m.renderOrder = k === KINDS.glass ? 5 : 0
         m.frustumCulled = false
         m.userData.kind = k
       })
@@ -343,7 +331,7 @@ export class Hero {
       if (b) {
         const bc = dress(b.clone(true))
         bc.position.set(0, 0, 0)
-        if (side < 0) bc.rotation.y = Math.PI
+        if (side < 0) bc.scale.x = -1
         hub.add(bc)
       }
       hub.position.set(wx * side, wy, wz)
@@ -352,7 +340,7 @@ export class Hero {
     }
     for (const n of named) {
       if (/^(wheel|brake)/.test(n) || !found[n]) continue
-      const o = dress(found[n]),
+      const o = dress(found[n], /^door/.test(n) ? n : ''),
         p = new THREE.Vector3(),
         q = new THREE.Quaternion(),
         s = new THREE.Vector3()
@@ -364,52 +352,45 @@ export class Hero {
       this.root.add(o)
       this.parts[n] = o
       o.userData.q0 = o.quaternion.clone()
+      o.updateMatrix()
+      o.userData.m0 = o.matrix.clone()
     }
     for (const f of [true, false]) for (const s of [1, -1]) steerable(f ? 'wheel_F' : 'wheel_R', 0, s, f)
+    this.arms = new Arms(this, src, dress)
     this._hull()
   }
-  /** The contour: every solid part again, a little fatter, inside out, in ink, on the sheet. Normals are averaged across hard edges so the fat shell has no gaps. */
+  /** These parts as shapes in the car's own frame, with the doors shut: [{ geometry, matrix, paint, second }]. */
+  shell(names) {
+    const out = [],
+      home = new THREE.Matrix4()
+    this.root.updateMatrixWorld(true)
+    for (const n of names) {
+      const o = this.parts[n]
+      if (!o) continue
+      home.copy(o.matrixWorld).invert().premultiply(o.userData.m0)
+      o.traverse((m) => {
+        if (m.isMesh && !m.userData.line)
+          out.push({
+            geometry: m.geometry,
+            matrix: new THREE.Matrix4().multiplyMatrices(home, m.matrixWorld),
+            paint: m.userData.kind < 2,
+            second: m.userData.kind === KINDS.paint2
+          })
+      })
+    }
+    return out
+  }
+  /** The contour: every solid part again, a little fatter, inside out, in ink, on the sheet. */
   _hull() {
     this.root.updateMatrixWorld(true)
     this.hulls = []
-    const sum = new Map(),
-      key = (a, i) => `${Math.round(a.getX(i) * 2000)},${Math.round(a.getY(i) * 2000)},${Math.round(a.getZ(i) * 2000)}`,
-      list = []
+    const list = []
     this.root.traverse((m) => {
       if (m.isMesh && ![9, 6, 7, 8, 10, 11, 12, 5, 3].includes(m.userData.kind)) list.push(m)
     })
-    for (const m of new Set(list.map((x) => x.geometry))) {
-      const p = m.attributes.position,
-        n = m.attributes.normal
-      for (let i = 0; i < p.count; i++) {
-        const k = key(p, i),
-          v = sum.get(k)
-        if (v) {
-          v[0] += n.getX(i)
-          v[1] += n.getY(i)
-          v[2] += n.getZ(i)
-        } else sum.set(k, [n.getX(i), n.getY(i), n.getZ(i)])
-      }
-    }
-    const fat = new Map()
-    for (const g of new Set(list.map((x) => x.geometry))) {
-      const p = g.attributes.position,
-        a = new Float32Array(p.count * 3)
-      for (let i = 0; i < p.count; i++) {
-        const v = sum.get(key(p, i)),
-          l = Math.hypot(...v) || 1
-        a[i * 3] = v[0] / l
-        a[i * 3 + 1] = v[1] / l
-        a[i * 3 + 2] = v[2] / l
-      }
-      const h = new THREE.BufferGeometry()
-      h.setAttribute('position', p)
-      h.setAttribute('normal', new THREE.BufferAttribute(a, 3))
-      if (g.index) h.setIndex(g.index)
-      fat.set(g, h)
-    }
+    fatten(new Set(list.map((m) => m.geometry)))
     for (const m of list) {
-      const h = new THREE.Mesh(fat.get(m.geometry), this.hullMat)
+      const h = new THREE.Mesh(shells.get(m.geometry), this.hullMat)
       h.matrixAutoUpdate = false
       h.frustumCulled = false
       h.renderOrder = 12
@@ -421,7 +402,7 @@ export class Hero {
   /** A stand-in made of boxes, for when no model can be loaded, and for the tests. */
   _stand() {
     const b = (w, h, l, x, y, z, k) => {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), this._mat(k, false, k === 9))
+        const m = new THREE.Mesh(plain(new THREE.BoxGeometry(w, h, l)), this._mat(k))
         m.position.set(x, y, z)
         m.userData.kind = k
         m.frustumCulled = false
@@ -438,7 +419,7 @@ export class Hero {
     )
     this.root.add(body)
     this.parts.body = body
-    this.wheels = { F: [0.86, 0.34, 1.36, 0.34, 0.285], R: [0.87, 0.365, -1.28, 0.365, 0.36] }
+    this._measure()
     this.wheelNodes = []
     for (const f of [true, false])
       for (const s of [1, -1]) {
@@ -447,7 +428,7 @@ export class Hero {
           spin = new THREE.Group(),
           g = new THREE.CylinderGeometry(r, r, w, 20)
         g.rotateZ(Math.PI / 2)
-        const m = new THREE.Mesh(g, this._mat(4, false))
+        const m = new THREE.Mesh(plain(g), this._mat(KINDS.rubber))
         m.userData.kind = 4
         spin.add(m, b(w + 0.02, r * 1.2, 0.06, 0, 0, 0, 5), b(w + 0.02, 0.06, r * 1.2, 0, 0, 0, 5))
         hub.add(spin)
@@ -459,6 +440,19 @@ export class Hero {
     this.ready = true
     this.standin = true
   }
+  /** What the pen lines are drawn with. */
+  get penMat() {
+    return (this.lineMat ||= new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      uniforms: this.u,
+      vertexShader: INK_LINES_VS,
+      fragmentShader: INK_LINES_FS,
+      defines: { CUT: 1 },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    }))
+  }
   _lines(parts) {
     this.lines = []
     for (const [name, list] of Object.entries(parts || {})) {
@@ -466,50 +460,11 @@ export class Hero {
         ? this.wheelNodes.filter((w) => w.front === (name === 'wheel_F')).map((w) => ({ o: w.spin, flip: w.side < 0 }))
         : this.parts[name]
           ? [{ o: this.parts[name] }]
-          : []
+          : (this.arms?.hosts(name) ?? [])
       if (!hosts.length) continue
-      const a = [],
-        b = [],
-        s = [],
-        ix = []
-      let n = 0
-      for (const l of list) {
-        const p = l.p,
-          m = p.length / 3,
-          w = (l.w || 1) * (l.k === 'gap' ? 1.15 : 1)
-        for (let i = 0; i < m - 1; i++) {
-          const A = [p[i * 3] / 1000, p[i * 3 + 1] / 1000, p[i * 3 + 2] / 1000],
-            B = [p[i * 3 + 3] / 1000, p[i * 3 + 4] / 1000, p[i * 3 + 5] / 1000]
-          for (const [t, q] of [
-            [0, -1],
-            [0, 1],
-            [1, -1],
-            [1, 1]
-          ]) {
-            a.push(...A)
-            b.push(...B)
-            s.push(t, q, w, (i + t) / (m - 1))
-          }
-          ix.push(n, n + 1, n + 2, n + 2, n + 1, n + 3)
-          n += 4
-        }
-      }
-      const g = new THREE.BufferGeometry()
-      g.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(a), 3))
-      g.setAttribute('aB', new THREE.BufferAttribute(new Float32Array(b), 3))
-      g.setAttribute('aS', new THREE.BufferAttribute(new Float32Array(s), 4))
-      g.setIndex(n > 65535 ? new THREE.BufferAttribute(new Uint32Array(ix), 1) : ix)
-      this.lineMat ||= new THREE.RawShaderMaterial({
-        glslVersion: THREE.GLSL3,
-        uniforms: this.u,
-        vertexShader: INK_LINES_VS,
-        fragmentShader: INK_LINES_FS,
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide
-      })
+      if (!ribbons.has(list)) ribbons.set(list, ribbon(list))
       for (const h of hosts) {
-        const m = new THREE.Mesh(g, this.lineMat)
+        const m = new THREE.Mesh(ribbons.get(list), this.penMat)
         m.frustumCulled = false
         m.renderOrder = 3
         m.userData.line = true
@@ -520,27 +475,30 @@ export class Hero {
     }
   }
   paint(p) {
+    this.colours = [p.c, p.c2]
     this.u.uPaint1.value.copy(V3(p.c))
     this.u.uPaint2.value.copy(V3(p.c2))
-    this.u.uRim.value.copy(V3(p.rim))
-    this.u.uLivery.value.set(...V3(p.c2).toArray(), p.stripes ? 1 : 0)
+    dye(this.u, this.stuff, p)
   }
   /** c: position and attitude of the car (interpolated), dt in game seconds */
   pose(c, dt) {
     const e = this.root
     e.position.set(c.x, c.y + c.heave, c.z)
     e.rotation.set(-c.pitch * -1, c.yaw, c.roll, 'YXZ')
+    // how far a front wheel of 35 cm and a rear one of 36 have turned
     this.a = (this.a || 0) + (c.fwd / 0.35) * dt
     this.b = (this.b || 0) + ((c.fwd + c.spin * 9) / 0.36) * dt * (c.hand ? 0.05 : 1)
-    // how far each wheel is up in its arch: what the lean of the body on its springs says, and what physics.js adds for that wheel (stones, kerbs, a twist in the road; replays do without). Never further than the arches allow: 4 cm up, 8 cm down
+    // how far each wheel is up in its arch: what the lean of the body on its springs says, and what physics.js adds for that wheel (stones, kerbs, a twist in the road; replays do without). Never further than the arches of this car allow
     const nod = Math.tan(c.pitch) - Math.tan(c.gp),
       lean = Math.tan(c.roll) - Math.tan(c.gr)
     for (const w of this.wheelNodes) {
-      w.spin.rotation.x = w.front ? this.a : this.b
+      w.spin.rotation.x = w.front ? (this.a * 0.35) / w.r : (this.b * 0.36) / w.r
       if (w.front) w.hub.rotation.y = c.wheelA
       const own = (w.front ? (w.side > 0 ? c.wFL : c.wFR) : w.side > 0 ? c.wRL : c.wRR) || 0
-      w.hub.position.y = w.y + THREE.MathUtils.clamp(w.hub.position.z * nod - w.hub.position.x * lean - c.heave + own, -0.08, 0.04)
+      w.hub.position.y =
+        w.y + THREE.MathUtils.clamp(w.hub.position.z * nod - w.hub.position.x * lean - c.heave + own, -this.T.droop, this.T.bump)
     }
+    this.arms?.pose(c.wheelA)
     if (this.parts.steering) {
       this.parts.steering.quaternion.copy(this.parts.steering.userData.q0)
       this.parts.steering.rotateZ(-c.wheelA * 2.6)
@@ -559,9 +517,11 @@ export class Hero {
       if (this.parts[n]) {
         this.parts[n].quaternion.copy(this.parts[n].userData.q0)
         if (this.doors > 0) {
-          this.parts[n].rotateX(1.18 * this.doors)
-          this.parts[n].rotateZ(s * 0.22 * this.doors)
+          this.parts[n].rotateX(this.swing[0] * this.doors)
+          this.parts[n].rotateZ(s * this.swing[1] * this.doors)
         }
+        this.parts[n].updateMatrix()
+        this.shut[n]?.value.copy(this.parts[n].matrix).invert().premultiply(this.parts[n].userData.m0)
       }
     e.updateMatrixWorld(true)
     this.u.uCarInv.value.copy(e.matrixWorld).invert()
@@ -577,7 +537,11 @@ export class Hero {
     this.sh.userData.h = c.y - g
   }
   render(gl, camera) {
-    gl.getDrawingBufferSize(this.u.uView.value)
+    const p = this.root.position
+    if (this.root.visible) this.street?.step(gl, p.x, p.y, p.z)
+    this.stains?.at(this.page.u.uTime.value)
+    this.livery.step(gl)
+    this.u.uView.value.copy(this.page.fu.uOut.value)
     gl.render(this.scene, camera)
   }
   show(v) {
@@ -589,15 +553,20 @@ export class Hero {
     this.page.scene.remove(this.hullRoot, this.sh)
     this.scene.traverse((o) => o.geometry?.dispose())
     this.cache?.forEach((m) => m.dispose())
+    this.hullMat.dispose()
+    this.lineMat?.dispose()
+    this.street?.dispose()
+    this.livery.dispose()
   }
 }
 const HERO_SHADOW_VS = /* glsl */ `
 in vec3 position;
 out vec2 q;
+uniform vec2 uSpread;
 void main() {
   q = position.xy * 2.;
   vec2 s = -uSun.xz / uSun.y * .32;
-  vec4 w = modelMatrix * vec4(position.x * 2.9, 0., position.y * 5.7, 1.);
+  vec4 w = modelMatrix * vec4(position.x * uSpread.x, 0., position.y * uSpread.y, 1.);
   w.xz += s;
   gl_Position = projectionMatrix * viewMatrix * w;
 }

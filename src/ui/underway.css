@@ -1,0 +1,170 @@
+/* The road that is drawn as far as the work has got (underway.js). */
+.so-far {
+  display: block;
+}
+.so-far path {
+  stroke: var(--pen);
+}
+.so-far .back {
+  stroke: var(--halo);
+  stroke-width: 17;
+  opacity: 0;
+}
+.so-far .plan {
+  stroke-width: 1.6;
+  stroke-dasharray: 5 6;
+  opacity: 0.5;
+}
+.so-far .done {
+  stroke-width: 6.5;
+  stroke-dasharray: 1 1.5;
+  stroke-dashoffset: 1;
+}
+.so-far .me path {
+  stroke-width: 6;
+}
+.so-far .me .glass {
+  fill: var(--ink);
+  stroke: none;
+}
+/* on a page of its own, instead of the sheet */
+.so-far.large {
+  width: min(calc(70 * var(--vw)), calc(105 * var(--vh)));
+  height: auto;
+}
+.tall .so-far.large {
+  width: calc(66 * var(--vw));
+}
+/* over a painting that fills the screen */
+.waiting-room {
+  position: absolute;
+  right: calc(var(--r) + 1.4em);
+  bottom: calc(var(--b) + 1.2em);
+  width: min(17em, calc(44 * var(--vw)));
+  pointer-events: none;
+  animation: soon 0.4s 0.35s both;
+}
+@keyframes soon {
+  from {
+    opacity: 0;
+  }
+}
+.waiting-room .so-far {
+  width: 100%;
+  height: auto;
+}
+.waiting-room .back,
+.begin .back {
+  opacity: 0.9;
+}
+.begin .straight {
+  width: min(22em, calc(70 * var(--vw)));
+  margin: 0 auto 0.3em;
+}
+.waiting-room .straight {
+  width: 100%;
+}
+/* from left to right */
+.straight {
+  position: relative;
+  width: min(34em, calc(74 * var(--vw)));
+  height: 2.6em;
+  margin: 1.4em auto 0;
+}
+.straight .ground {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 0.8em;
+}
+.straight :is(.plan, .back) {
+  vector-effect: non-scaling-stroke;
+}
+.straight .back {
+  stroke-width: 13;
+}
+.straight .done {
+  fill: var(--pen);
+  stroke: none;
+  transform-origin: 0 50%;
+}
+.straight .driver {
+  position: absolute;
+  bottom: 0.2em;
+  width: 3.6em;
+  height: 1.96em;
+  margin-left: -1.8em;
+}
+
+/* the paper tore (torn.js). What is behind it is no picture any more, so nothing of it shows */
+.torn {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  --pen: var(--ink);
+  --halo: #fdf8ec;
+  --hot: var(--red);
+}
+.torn::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--paper);
+}
+.torn .inner {
+  width: min(30em, calc(90 * var(--vw)));
+  text-wrap: balance;
+}
+.torn h2 {
+  font-size: 2.6em;
+}
+.torn p {
+  margin: 0.4em 0 1em;
+  font-size: 1.3em;
+}
+.torn .main {
+  display: inline-block;
+}
+.torn .row {
+  display: block;
+  margin: 0.7em auto 0;
+}
+.two-pieces .lining {
+  fill: #e9dcbd;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.two-pieces .pen {
+  stroke: var(--ink);
+  stroke-width: 1.8;
+}
+.two-pieces .shade {
+  stroke: var(--ink);
+  stroke-width: 1;
+  opacity: 0.4;
+}
+.two-pieces .flight {
+  stroke: var(--red);
+  stroke-width: 2;
+  stroke-dasharray: 5 6;
+}
+.two-pieces {
+  width: min(24em, calc(42 * var(--vh)));
+  height: auto;
+  margin: 0 auto 1em;
+}
+.two-pieces .sheet {
+  fill: #fffdf6;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.two-pieces .road {
+  stroke: var(--ink);
+  stroke-width: 5;
+}
+.two-pieces .flagline {
+  stroke: var(--red);
+  stroke-width: 2;
+}

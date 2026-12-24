@@ -3,6 +3,8 @@ import { BRIDGES, ROAD } from './works/road.js'
 import { height, surface } from './works/land.js'
 import { apron, canyon, climb, control, floor, hall, joints, landmarks, life, mile, quay, sweeper, yards } from './works/sites.js'
 import { MOVES } from './works/moves.js'
+import { LAST, ROD } from './works/giant.js'
+import { BLUEPRINT } from '../weather/presets.js'
 
 export default {
   id: 'works',
@@ -85,7 +87,24 @@ export default {
     inspector: { top: 0xe6d6b0, legs: 0x55698c, hat: 'hard', hatCol: 0xffffff, build: 1.35, beard: 0xe8eef6 },
     sweeper: { top: 0xe39a2e, legs: 0x4a6a9a, hat: 'cap', hatCol: 0x7d9cc6, hold: 'broom', holdCol: 0xe6d6b0 }
   },
-  movers: MOVES,
+  movers: { ...MOVES, ...LAST },
+  giant: { name: 'the compasses', wakes: 'WHO PRESSED WALK?' },
+  // what a crash looks like here. Short, as a rule: they stand beside the road as tall as a man
+  noise: {
+    stone: ['CRUMP', 'THUD', 'BANG (TYP.)'],
+    metal: ['KLONK', 'DONK', 'SPANG', 'KLONK (TYP.)'],
+    wood: ['KRACK', 'SNAP', 'SNAP, N.T.S.'],
+    glass: ['KRSSH', 'TINKLE'],
+    paper: ['RRRIP', 'FLAP'],
+    cloth: ['FWUMP', 'FWUMP (SOFT)'],
+    foliage: ['RUSTLE'],
+    fruit: ['SPLUT'],
+    water: ['SPLOSH'],
+    bell: ['DING (CAL.)'],
+    car: ['CONTACT', 'BUMP']
+  },
+  // the same plant in another light: src/weather/moods.js. rod: the top of the compasses, wherever they are, is where the lightning goes in
+  moods: { storm: { ...BLUEPRINT.storm, rod: ROD }, night: BLUEPRINT.night },
   build(w) {
     const g = w.s
     g.ink({ wob: 0.22, over: 0.2, dbl: 0 }, () => {

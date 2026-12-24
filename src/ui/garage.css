@@ -1,0 +1,419 @@
+/* The garage: three slips on one clip. What they share with the rest of the interface is in style.css. */
+/* where the slips hang, the inks, and the notes round the car */
+.trim {
+  position: absolute;
+  right: 1.2em;
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+  height: max-content;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  align-items: flex-start;
+}
+.trim .main {
+  margin-top: 0.2em;
+}
+.inks {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.2em 0.1em;
+  width: 100%;
+}
+.ink {
+  padding: 0.2em 0.1em 0.3em;
+  text-align: center;
+}
+.ink svg:not(.dress) {
+  width: 4.3em;
+  margin: 0 auto;
+}
+.ink span span {
+  font-size: 0.92em;
+  line-height: 1;
+  display: block;
+}
+.ink.chosen .in > svg {
+  transform: scale(1.14) rotate(-4deg);
+}
+.ink .in > svg {
+  transition: transform 0.15s;
+}
+.opts {
+  display: flex;
+  gap: 0.8em;
+}
+.leads {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+.leads svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.leads g {
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.leads path {
+  stroke: var(--red);
+  stroke-width: 1.9;
+}
+.leads .back {
+  stroke: #fffaf0;
+  stroke-width: 5.5;
+  opacity: 0.85;
+}
+.lead {
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: var(--red);
+  -webkit-text-stroke: 0.24em #fbf6ea;
+  paint-order: stroke fill;
+  font-size: 1.05em;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.tall .trim {
+  left: 5%;
+  right: 5%;
+  top: auto;
+  bottom: 1.4em;
+  margin: 0;
+}
+.tall .ink svg:not(.dress) {
+  width: 4.6em;
+}
+.tall .trim .opts {
+  min-height: 3.2em;
+  align-items: center;
+  gap: 0.3em;
+}
+.tall .trim .main {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .trim {
+    gap: 0.2em;
+  }
+  .ink svg:not(.dress) {
+    width: 3.9em;
+  }
+}
+/* the lettering has a rim of paper round it: the lines on the floor end there */
+.trim {
+  width: 22em;
+  -webkit-text-stroke: 0.3em #f6f1e5;
+  paint-order: stroke fill;
+}
+.trim .main {
+  -webkit-text-stroke: 0;
+}
+.slips {
+  width: calc(100% + 0.45em);
+  display: flex;
+  gap: 0.15em;
+  margin-left: -0.45em;
+}
+.slips .btn {
+  padding: 0.2em 0.45em 0.35em;
+}
+.slips b {
+  font-size: 1.45em;
+  opacity: 0.68;
+}
+.slips .on1 b {
+  opacity: 1;
+}
+.whose {
+  display: flex;
+  margin-left: auto;
+}
+.whose[hidden] {
+  display: none;
+}
+.whose .cars {
+  height: 2.1em;
+  width: auto;
+}
+.whose .chosen .in {
+  box-shadow: 0 0.16em 0 -0.02em var(--red);
+}
+.slips .tabmark {
+  position: absolute;
+  left: 0.2em;
+  right: 0.2em;
+  bottom: -0.05em;
+  width: calc(100% - 0.4em);
+  height: 0.5em;
+  opacity: 0;
+}
+.slips .on1 .tabmark {
+  opacity: 1;
+}
+.slips .tabmark path {
+  fill: var(--gold);
+  stroke: none;
+}
+.trim .trimleaf {
+  display: none;
+  flex-direction: column;
+  gap: 0.45em;
+  align-items: flex-start;
+  width: 100%;
+}
+.trim .trimleaf.on1 {
+  display: flex;
+}
+/* a line under what is chosen. (Not text-decoration: the rim of paper would cover it) */
+.trim .ink.chosen span span {
+  text-decoration: none;
+  padding-bottom: 0.2em;
+  background: linear-gradient(var(--ink), var(--ink)) 50% 100% / 90% 0.13em no-repeat;
+}
+.inks.many .ink {
+  padding: 0.05em 0.1em 0.15em;
+}
+.inks.many .ink svg:not(.dress) {
+  width: 3.5em;
+}
+/* the pen case: whoever is chosen stands higher */
+.pencase {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.1em;
+  height: 5.6em;
+  padding-top: 0.5em;
+  overflow: hidden;
+}
+.pencase .btn {
+  padding: 0 0.35em;
+  height: 100%;
+}
+.pencase .in {
+  height: 100%;
+  transform: translateY(1.5em);
+  transition: transform 0.16s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.pencase .chosen .in {
+  transform: none;
+}
+.pencase svg.pen1 {
+  height: 6.4em;
+  width: auto;
+}
+.pen1 path {
+  stroke: var(--ink);
+  stroke-width: 2;
+  fill: var(--slip);
+}
+.pen1 .c {
+  fill: var(--c);
+}
+.pen1 .w {
+  fill: #e9c98d;
+}
+.pen1 .m {
+  fill: #c9ccd2;
+}
+.pen1 .d {
+  fill: #4a4650;
+}
+.pen1 .k {
+  fill: #ef9a8f;
+}
+.pen1 .b {
+  fill: #7f97c9;
+}
+.pencase .ring {
+  display: none;
+}
+.pencase .edge {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 0.3em;
+}
+.pencase .edge path {
+  stroke: var(--ink);
+  stroke-width: 2.2;
+  vector-effect: non-scaling-stroke;
+}
+.width {
+  align-self: center;
+  margin-left: auto;
+  padding: 0.3em !important;
+  height: auto !important;
+}
+.width .in {
+  transform: none !important;
+  height: auto;
+}
+.width svg {
+  width: 4.6em;
+  height: 2.4em;
+}
+.width path {
+  stroke: var(--c);
+}
+.width .back {
+  stroke: var(--ink);
+  opacity: 0.55;
+}
+.dots {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  width: 100%;
+}
+.dots .btn {
+  padding: 0.22em 0.1em;
+}
+.dots svg:not(.dress) {
+  width: 2.1em;
+  margin: 0 auto;
+  transition: transform 0.15s;
+}
+.dots .chosen svg:not(.dress) {
+  transform: scale(1.32);
+}
+.row2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.55em;
+  width: 100%;
+  align-items: baseline;
+}
+.row2 .btn {
+  padding: 0.22em 0.1em;
+  font-size: 1.1em;
+  white-space: nowrap;
+}
+.row2 .btn span span {
+  padding-bottom: 0.12em;
+  background: linear-gradient(var(--ink), var(--ink)) 0 100% / 100% 0.09em no-repeat;
+}
+.row2 .btn[disabled] {
+  opacity: 0.35;
+}
+.row2 .aside {
+  color: var(--soft);
+  font-size: 1em;
+}
+.trim .hint1 {
+  color: var(--soft);
+  font-size: 1em;
+  margin: 0;
+}
+/* the fleet */
+.fleet {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.3em 0.5em;
+  width: 100%;
+}
+.fleet .btn {
+  padding: 0.3em 0.3em 0.2em;
+  min-width: 0;
+}
+.fleet .in {
+  display: block;
+}
+.fleet b {
+  display: block;
+  font-size: 1.02em;
+  white-space: nowrap;
+}
+.bend {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.bend path {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+.bend .roll {
+  stroke-width: 0.8;
+  opacity: 0.5;
+}
+.bend .slid {
+  stroke-width: 2.1;
+  opacity: 0.36;
+}
+.bend .was {
+  stroke-width: 1.1;
+  fill: var(--c);
+}
+.fleet .chosen b {
+  text-decoration: underline;
+  text-decoration-color: var(--gold);
+  text-decoration-thickness: 0.16em;
+  text-underline-offset: 0.16em;
+}
+.fleet .shut .in {
+  opacity: 0.38;
+}
+.tale {
+  margin: 0;
+  min-height: 2.3em;
+  font-size: 1.1em;
+  line-height: 1.12;
+  color: var(--soft);
+}
+.grab.pens {
+  cursor: crosshair;
+}
+.grab.pens:active {
+  cursor: crosshair;
+}
+.tall .trim {
+  width: auto;
+}
+.tall .trim .hint1 {
+  max-width: calc(100% - 12em);
+}
+.tall .tale {
+  min-height: 3.6em;
+  padding-right: 11em;
+}
+.tall .pencase {
+  height: 5em;
+}
+.tall .pencase svg.pen1 {
+  height: 5.8em;
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .trim {
+    width: 21em;
+  }
+  .inks.many .ink svg:not(.dress) {
+    width: 2.9em;
+  }
+  .slips b {
+    font-size: 1.3em;
+  }
+  .pencase {
+    height: 4.2em;
+  }
+  .pencase svg.pen1 {
+    height: 4.9em;
+  }
+  .pencase .in {
+    transform: translateY(1.1em);
+  }
+  .trim .trimleaf {
+    gap: 0.2em;
+  }
+}

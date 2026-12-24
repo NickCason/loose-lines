@@ -20,6 +20,7 @@
   input[type=range] { width: 100%; accent-color: var(--blue) } select { font: inherit; padding: .3rem; background: #fffdf6; grid-column: 2 / 4 }
   output { font-variant-numeric: tabular-nums; text-align: right; color: var(--soft) }
   #now { position: sticky; top: 0; background: #f7f2e6; padding: .5rem 0; border-bottom: 1px solid var(--line); min-height: 2.6rem; z-index: 1 }
+  #lamp i { display: inline-block; width: 1.1rem; height: 1.1rem; margin-right: .3rem; border: 1.5px solid var(--ink); border-radius: 50%; background: var(--gold); opacity: .08 }
   #now b { color: var(--gold) }
 </style>
 <h1>Listening room</h1>
@@ -27,11 +28,23 @@
 <button id="wake" class="big">Turn the sound on</button>
 <div id="now" role="status">Silent until you press the button.</div>
 <main hidden>
-  <h2>A lap with everything</h2><p>A recorded lap with the real car, rivals and smashes, at the volumes the game starts with. This is the mix to judge. The laps run 48 seconds. The small speaker takes away what a phone cannot play, so you can hear what is left.</p><div id="laps"></div><button id="small" aria-pressed="false">Small speaker</button>
+  <h2>A lap with everything</h2><p>The last lap of a taped race on every sheet, with rivals, crashes, tools and the giant, at the volumes the game starts with. This is the mix to judge. The small speaker takes away what a phone cannot play, so you can hear what is left.</p><div id="laps"></div><button id="small" aria-pressed="false">Small speaker</button>
   <h2>One thing at a time</h2><p>Short runs that end by themselves.</p><div id="drives"></div>
-  <h2>Music</h2><p>Intensity brings the band from next door into the room. The third layer comes in with a chain above ×5 or a slide in the gold.</p><div id="music"></div><button id="rich" aria-pressed="false">Third layer</button><div id="mix" class="rows"></div>
+  <h2>Music</h2><p>Intensity brings the band from next door into the room. The third layer comes in with a chain of ×5 or a slide in the gold; in Blackout the second waits as well, for ×2. In the Gallery they come and go by themselves.</p><div id="music"></div><p id="lamp" aria-hidden="true"><i></i><i></i><i></i><i></i> <span></span></p><button id="chain">Chain ×1</button><div id="mix" class="rows"></div>
   <h2>Hits</h2><p>Strength decides how much paper tears and how many lines fall.</p><div id="strength" class="rows"></div><div id="hits"></div>
+  <h2>The reward</h2><p>A chain is cashed in, and its colour runs out over the town. Play some music with it: it takes its notes from there.</p><div id="reward"></div>
   <h2>Things that live in the drawings</h2><div id="things"></div>
+  <h2>The last lap</h2><p>Every sheet has a giant, and on the last lap it wakes.</p><div id="giants"></div>
+  <h2>The pencil case</h2><div id="tools"></div>
+  <h2>Weather and flying</h2><p>These go on for as long as the slider is up. Snow and the hall make no sound of their own: play something else with them.</p><div id="goeson" class="rows"></div><div id="weather"></div>
+  <h2>Blackout</h2><div id="city"></div>
+  <h2>The Margins</h2><div id="book"></div>
+  <h2>The Quiet Planet</h2><div id="planet"></div>
+  <h2>The ink dragon</h2><div id="dragon"></div>
+  <h2>The compasses</h2><div id="compasses"></div>
+  <h2>The cat</h2><div id="cat"></div>
+  <h2>Issue No. 1</h2><div id="comic"></div>
+  <h2>The Gallery</h2><div id="museum"></div>
   <h2>Interface</h2><div id="ui"></div>
   <h2>The car by hand</h2><p>Start the engine, then move the sliders. Grip is how much the rear tyres are asked for: 1 is all they have. Load follows the throttle.</p><button id="run">Start the engine</button><button id="up">Gear up</button><button id="down">Gear down</button><button id="bang">Backfire</button><button id="goldhold">Hold for gold</button><div id="car" class="rows"></div>
 </main>

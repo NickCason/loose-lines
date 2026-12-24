@@ -1,4 +1,20 @@
 import { clamp } from '../core/math.js'
+/** What the hands on a game pad want. steer is null while they leave the stick alone; used: they are doing something. */
+export function padded(g) {
+  const x = Math.abs(g.axes[0]) > 0.1 ? g.axes[0] : 0,
+    d = (i) => g.buttons[i]?.value || 0
+  let steer = x ? -Math.sign(x) * Math.pow((Math.abs(x) - 0.1) / 0.9, 1.25) : null
+  if (g.buttons[14]?.pressed) steer = 1
+  if (g.buttons[15]?.pressed) steer = -1
+  return {
+    steer,
+    throttle: d(7),
+    brake: d(6),
+    hand: d(0) > 0.5 || d(5) > 0.5,
+    boost: d(1) > 0.5,
+    used: !!(x || d(7) || d(6) || d(0))
+  }
+}
 /** Keys, game pads and (through ui.touch) thumbs, all turned into the same five wishes. */
 export class Input {
   constructor() {
@@ -17,7 +33,7 @@ export class Input {
       if (d) this.keys.add(e.code)
       else this.keys.delete(e.code)
       if (d) this.last = 'keys'
-      if (/Arrow|Space/.test(e.code)) e.preventDefault()
+      if (/Arrow|Space|Slash|Quote/.test(e.code)) e.preventDefault() // the last two open a search in Firefox
     }
     addEventListener('keydown', K, { passive: false })
     addEventListener('keyup', K)
@@ -45,17 +61,14 @@ export class Input {
       bo = k('ShiftLeft', 'ShiftRight', 'KeyX')
     const g = navigator.getGamepads ? [...navigator.getGamepads()].find((p) => p && p.connected && p.mapping === 'standard') : null
     if (g) {
-      const x = Math.abs(g.axes[0]) > 0.1 ? g.axes[0] : 0,
-        d = (i) => g.buttons[i]?.value || 0
-      if (x || d(7) || d(6) || d(0)) this.last = 'pad'
-      if (x) st = -Math.sign(x) * Math.pow((Math.abs(x) - 0.1) / 0.9, 1.25)
-      if (g.buttons[14]?.pressed) st = 1
-      if (g.buttons[15]?.pressed) st = -1
-      th = Math.max(th, d(7))
-      br = Math.max(br, d(6))
-      ha ||= d(0) > 0.5 || d(5) > 0.5
-      bo ||= d(1) > 0.5 || d(4) > 0.5
-      const B = { 3: 'PadY', 9: 'PadStart', 8: 'PadBack', 2: 'PadX' }
+      const p = padded(g)
+      if (p.used) this.last = 'pad'
+      st = p.steer ?? st
+      th = Math.max(th, p.throttle)
+      br = Math.max(br, p.brake)
+      ha ||= p.hand
+      bo ||= p.boost
+      const B = { 3: 'PadY', 9: 'PadStart', 8: 'PadBack', 2: 'PadX', 10: 'PadL3', 4: 'PadLB' }
       for (const i in B) {
         const on = g.buttons[i]?.pressed
         if (on && !this.pb[i]) this.edge.add(B[i])
@@ -83,6 +96,10 @@ export class Input {
     o.reset = this.hit('KeyR', 'PadBack')
     o.pause = this.hit('Escape', 'KeyP', 'PadStart')
     o.cam = this.hit('KeyC', 'PadX')
+    o.horn = this.hit('KeyH', 'PadL3') || !!t?.tap
+    o.tool = this.hit('KeyE', 'Enter', 'NumpadEnter', 'PadLB')
+    o.along = this.hit('Digit2') // in the museum: somebody comes along
+    if (t) t.tap = false
     this.edge.clear()
     return o
   }

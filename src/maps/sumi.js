@@ -4,6 +4,12 @@ import { BOUNDS, fillPits, height, surface } from './sumi/land.js'
 import { RAISED } from './sumi/raised.js'
 import { MOVES } from './sumi/moves.js'
 import { climb, descent, leap, pass, start, START, summit, village } from './sumi/scenes.js'
+import { eyelight, finale } from './sumi/finale.js'
+import { GIANT } from './sumi/giant.js'
+import { NOISE } from './sumi/noise.js'
+import * as INK from './sumi/ink.js'
+import { afloat } from '../weather/build.js'
+import { BRUSH } from '../weather/presets.js'
 
 export default {
   id: 'sumi',
@@ -44,6 +50,7 @@ export default {
     sun: [-0.1, 0.72, 1.0],
     paper: 0xf4f0e4,
     ink: 0x15151b,
+    style: INK, // the dragon, and what it leaves on the road
     haze: 0xfdfcf8,
     skyTop: 0xe9e8e2,
     skyLow: 0xfdfaf3,
@@ -75,7 +82,21 @@ export default {
   blend: 6.5,
   height,
   surface,
-  movers: MOVES,
+  movers: { ...MOVES, ...GIANT },
+  giant: { name: 'the ink dragon', wakes: 'THAT WAS NOT A MOUNTAIN' },
+  noise: NOISE,
+  // the same mountain in another light (src/weather/moods.js). At night the moon hangs where the dragon crosses it when it gets up, and its eye is a lamp.
+  moods: {
+    ...BRUSH,
+    night: {
+      ...BRUSH.night,
+      dark: { ...BRUSH.night.dark, at: [0.5, 0.27, 0.1] },
+      build(w) {
+        afloat(w)
+        eyelight(w)
+      }
+    }
+  },
   figures: {
     hiker: { top: 0x8c9a7a, legs: 0x5a6274, hat: 'cone', hatCol: 0xe6d49c, hold: 'cane', bag: 0xb89a76 },
     monk: { top: 0x4c5470, skirt: 0x3c4258, sash: 0xd8b45a, hair: null, hat: 'cone', hatCol: 0xd9c690, hold: 'cane', build: 1.15 },
@@ -98,6 +119,7 @@ export default {
     leap(w)
     descent(w)
     village(w)
+    finale(w)
     const on = (s, d, h) => {
       const p = w.road.at(s, d, {})
       return [p.x, p.y + h, p.z]

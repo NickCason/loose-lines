@@ -29,7 +29,8 @@ export class Ring {
       uBeat: { value: new THREE.Vector2(0, 0) },
       uInkR: { value: new THREE.Color(...(n ? [0.93, 0.96, 1] : [0.13, 0.12, 0.17])) },
       uGoldR: { value: new THREE.Color(...(n ? [1, 0.76, 0.24] : [0.93, 0.64, 0.08])) },
-      uZone: { value: new THREE.Vector2(closed(GOLD[0]), closed(GOLD[1])) }
+      uZone: { value: new THREE.Vector2(closed(GOLD[0]), closed(GOLD[1])) },
+      uPale: { value: 0 } // 1 on a page that has gone dark (src/weather): a light pen, with a dark edge under everything
     }
     this.mat = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -48,6 +49,7 @@ in vec2 q;
 out vec4 o;
 uniform vec4 uRing;
 uniform vec2 uZone, uBeat;
+uniform float uPale;
 uniform vec3 uInkR, uGoldR; // uRing: drawn, gold, strength, side
 void main() {
   float r = length(q);
@@ -57,7 +59,7 @@ void main() {
   float R = 2.42 + (n.r - .5) * .06 + (w0.r - .5) * .05 * (1. + hot * 2.), head = smoothstep(k, k - .07, s), wd = (.040 + .026 * n.a) * (1. + .75 * g + .5 * smoothstep(.12, .0, s)) * mix(.45, 1., head) * (1. + uBeat.x * .5), d = abs(r - R), px = fwidth(r) + 1e-4;
   float body = smoothstep(wd + px, wd - px * .5, d) * step(s, k), dry = smoothstep(.20 + .34 * s, .42 + .30 * s, f.b + .35 * (1. - s) + g * .3);
   body *= mix(dry, 1., .25 + .4 * g);
-  vec3 c = mix(uInkR, uGoldR * (.92 + .28 * n.r + .22 * smoothstep(.55, .9, f.b)), g);
+  vec3 c = mix(mix(uInkR, vec3(.94, .93, .88), uPale), uGoldR * (.92 + .28 * n.r + .22 * smoothstep(.55, .9, f.b)), g);
   c = mix(c, vec3(.80, .13, .09), hot * (1. - g));
   float a = body * mix(.80, .97, max(g, hot));
   float zr = 2.62, zone = step(uZone.x, s) * step(s, uZone.y), mark = smoothstep(.016 + px, .016, abs(r - zr - (n.r - .5) * .03)) * zone * smoothstep(.25, .4, f.r + .1);
@@ -71,7 +73,9 @@ void main() {
   float rr = 2.42 + uBeat.y * .7, wave = smoothstep(.03 + px, .0, abs(r - rr)) * (1. - uBeat.y) * step(.001, uBeat.y) * .8;
   c = mix(c, uGoldR, wave * (1. - a));
   a = max(a, wave);
-  o = vec4(c, a * uRing.z);
+  float under = uPale * max(.62 * smoothstep(wd + .10, wd + .025, d) * step(s, k + .004), .5 * smoothstep(.085, .03, abs(r - zr)) * zone), all = a + under * (1. - a);
+  c = mix(vec3(.05, .05, .13), c, a / max(all, 1e-4));
+  o = vec4(c, all * uRing.z);
 }
 `
     })

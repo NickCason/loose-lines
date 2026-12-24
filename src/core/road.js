@@ -148,8 +148,57 @@ export class Road {
     out.y = lerp(this.y[i], this.y[j], t) + Math.tan(bank) * d
     return out
   }
-  /** Nearest point of the road. hint = sample index from last time (fast, stays on the same piece of road); without it the whole neighbourhood is searched. y picks between two levels. */
-  nearest(x, z, hint = -1, out = {}, y = null) {
+  /** The samples round the place x z, or null far from the road. */
+  _near(x, z) {
+    const cx = Math.floor((x - this.gx) / this.cell),
+      cz = Math.floor((z - this.gz) / this.cell)
+    return cx >= 0 && cz >= 0 && cx < this.gw && cz < this.gh ? this.grid[cz * this.gw + cx] : null
+  }
+  /** The sample nearest to x z. This is what everybody asks who draws: the land under a map alone does it eighty thousand times. best, bi: what is known already (its distance squared, its index). */
+  _closest(x, z, best = 1e18, bi = -1) {
+    const X = this.x,
+      Z = this.z,
+      list = this._near(x, z)
+    if (list) {
+      for (let k = 0; k < list.length; k++) {
+        const i = list[k],
+          dx = x - X[i],
+          dz = z - Z[i],
+          q = dx * dx + dz * dz
+        if (q < best) {
+          best = q
+          bi = i
+        }
+      }
+      const c = bi
+      for (let k = -2; k <= 2; k++) {
+        const i = this._i(c + k),
+          dx = x - X[i],
+          dz = z - Z[i],
+          q = dx * dx + dz * dz
+        if (q < best) {
+          best = q
+          bi = i
+        }
+      }
+      return bi
+    }
+    const far = 1 / (4 * this.ds)
+    for (let i = 0; i < this.n; ) {
+      const dx = x - X[i],
+        dz = z - Z[i],
+        q = dx * dx + dz * dz
+      if (q < best) {
+        best = q
+        bi = i
+      }
+      // a road cannot come nearer faster than it is long: of what lies far away most need not be looked at
+      i += 4 * Math.max(1, Math.floor((Math.sqrt(q) - Math.sqrt(best)) * far))
+    }
+    return bi
+  }
+  /** The same with a hint, or between two levels. */
+  _search(x, z, hint, y) {
     let best = 1e18,
       bi = -1
     const test = (i) => {
@@ -167,18 +216,20 @@ export class Road {
     }
     if (hint >= 0) {
       for (let k = -14; k <= 14; k++) test(this._i(hint + k))
+      if (best <= 900) return bi
     }
-    if (hint < 0 || best > 900) {
-      const cx = Math.floor((x - this.gx) / this.cell),
-        cz = Math.floor((z - this.gz) / this.cell),
-        list = cx >= 0 && cz >= 0 && cx < this.gw && cz < this.gh ? this.grid[cz * this.gw + cx] : null
-      if (list) {
-        for (const i of list) test(i)
-        const c = bi
-        for (let k = -2; k <= 2; k++) test(this._i(c + k))
-      } else for (let i = 0; i < this.n; i += 4) test(i)
-    }
-    const i = bi,
+    if (y === null) return this._closest(x, z, best, bi)
+    const list = this._near(x, z)
+    if (list) {
+      for (const i of list) test(i)
+      const c = bi
+      for (let k = -2; k <= 2; k++) test(this._i(c + k))
+    } else for (let i = 0; i < this.n; i += 4) test(i)
+    return bi
+  }
+  /** Nearest point of the road. hint = sample index from last time (fast, stays on the same piece of road); without it the whole neighbourhood is searched. y picks between two levels. */
+  nearest(x, z, hint = -1, out = {}, y = null) {
+    const i = hint < 0 && y === null ? this._closest(x, z) : this._search(x, z, hint, y),
       a = this._i(i - 1),
       b = this._i(i + 1)
     let tx = this.x[b] - this.x[a],

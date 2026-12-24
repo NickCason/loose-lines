@@ -2,7 +2,8 @@
 // What a driver sees ends 22 degrees above the horizon and 34 below it: every picture here is composed for that window.
 import { clamp, lerp, TAU } from '../../core/math.js'
 import { bamboo, cherry, mark, pine, rock, tuft } from './brush.js'
-import { banner, beam, lantern, machiya, noren, pagoda, roof, stones, torii } from './built.js'
+import { banner, beam, lantern, machiya, noren, pagodaFoot, pagodaHat, pagodaStorey, roof, stones, storey, torii } from './built.js'
+import { ry } from './moves.js'
 import { kana, kanji, seal } from './kanji.js'
 import {
   bellTower,
@@ -20,6 +21,7 @@ import {
   mill,
   monk,
   off,
+  part,
   shower,
   sun,
   taiko,
@@ -263,7 +265,17 @@ export function summit(w) {
   sun(w)
   brushAndDrop(w) // (short shadows: a painter leaves them out)
   const [px, pz] = PEAKS.pagoda
-  w.stand(px, pz, 0.35, (g) => g.object({ kind: 'wood', hp: Infinity, solid: false, name: 'pagoda' }, () => pagoda(g, 33)), { sink: 0.5 })
+  {
+    // in storeys, because one day somebody will squeeze it
+    const H = 33,
+      y = w.ground(px, pz) - 0.5,
+      q = ry(0.35),
+      o = { kind: 'wood', name: 'pagoda', range: 340 }
+    s.at(px, y, pz, 0.35, (g) => g.object({ kind: 'stone', hp: Infinity, solid: false, shade: false, name: 'pagoda' }, () => pagodaFoot(g)))
+    for (let k = 0; k < 5; k++) part(w, 'floor', { X: [px, y + storey(H, k).y, pz], q }, { k }, (g) => pagodaStorey(g, H, k), o)
+    const top = storey(H, 4)
+    part(w, 'hat', { X: [px, y + top.y + top.h * 0.6, pz], q }, { k: 5 }, (g) => pagodaHat(g, H), { ...o, always: true })
+  }
   for (const [a, d, h] of [
     [4.1, 12, 12],
     [5.1, 14, 8]
@@ -414,7 +426,7 @@ export function start(w) {
       { n: [0, 1, 0], dry: 1, m: 14, strips: 6 }
     )
   })
-  w.onRoad(GATE, 0, (g) => torii(g, 26, 20.5, { plaque: 'toge', strokes: 8 }))
+  w.onRoad(GATE, 0, (g) => torii(g, 26, 20.5, { plaque: 'toge', strokes: 8, pieces: 7 }))
   {
     const H = 20.5,
       R = H * 0.058,
@@ -697,9 +709,10 @@ export function pass(w) {
     })
   run(w, 590, 712, 1, 1.5, 4.6, rope, { land: true, sink: 0 })
   run(w, 590, 704, -1, 1.5, 4.6, rope, { land: true, sink: 0 })
+  // (none on the right before 700: that side belongs to the pagoda)
   for (const [q, side, gap, h] of [
     [604, 1, 4.5, 9],
-    [632, -1, 4.2, 11],
+    [636, 1, 4, 11],
     [664, 1, 4.4, 12],
     [703, -1, 4.6, 10]
   ])
@@ -723,7 +736,11 @@ export function leap(w) {
   const { s, r } = w,
     X = LEAP.x
   s.at(-139.5, 51.8, 145, 0.02, (g) => {
-    kanji(g, 'kiri', 21)
+    // (only a dragon gets at it: the small solid sits far above every car)
+    g.object(
+      { kind: 'paper', hp: Infinity, solid: { w: 0.5, d: 0.5, x: 9, y: 16, h: 0.5 }, shade: false, name: 'the word for mist', detail: 0 },
+      () => kanji(g, 'kiri', 21)
+    )
     g.at(-13, 0.6, 0.4, 0, () => seal(g, 3.2, 'yama'))
   })
   for (const [x, y, z, a, h, t] of [
@@ -1318,3 +1335,4 @@ function bridge(w) {
       })
     )
 }
+export { barrels, barrier, jizo, lamp, parasol, run, wallRun, upTo }

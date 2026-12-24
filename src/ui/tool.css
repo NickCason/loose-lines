@@ -1,0 +1,137 @@
+/* The tool in your hand, and the slip that says what is coming. Beside DRIFT, BRAKE, INK and UNDO on a phone, over the ink bottle on a wide screen. */
+.case {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+.case.live {
+  visibility: visible;
+}
+.hud:not(.ready) ~ .case,
+.halted .case {
+  opacity: 0;
+}
+.case .knob.tool {
+  width: 6.6em;
+  height: 6.6em;
+  right: calc(var(--r) + 1em);
+  bottom: calc(var(--b) + 7em);
+  opacity: 0;
+  transition: opacity 0.14s;
+  pointer-events: none;
+}
+.case .tool.there {
+  opacity: 0.86;
+}
+.case .tool.held {
+  opacity: 1;
+  pointer-events: auto;
+}
+.case .tool .ground {
+  fill: var(--halo);
+  opacity: 0.5;
+}
+.case .tool.held .ground {
+  opacity: 0.86;
+}
+.case .tool .fill {
+  fill: var(--gold);
+}
+.case .tool.down .fill {
+  opacity: 0.55;
+}
+.case .tool .round {
+  stroke: var(--gold);
+  stroke-width: 3.2;
+  opacity: 0;
+}
+.case .tool.held .round {
+  opacity: 1;
+}
+.case .tool.waits .round {
+  animation: waits 0.5s steps(2) infinite;
+}
+@keyframes waits {
+  50% {
+    opacity: 0.15;
+  }
+}
+.case .thing {
+  width: 76%;
+  height: 76%;
+  display: block;
+}
+.case .made {
+  width: 100%;
+  height: 100%;
+}
+.case .made .pen {
+  stroke: var(--pen);
+  stroke-width: 3;
+  stroke-dasharray: 1 1.2;
+}
+.case .tool .made .col {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.case .tool.held .made .col {
+  opacity: 1;
+}
+.case .tool u {
+  position: absolute;
+  right: -0.3em;
+  bottom: -0.1em;
+  padding: 0 0.35em;
+  border: 0.1em solid var(--pen);
+  background: var(--halo);
+  color: var(--pen);
+  text-decoration: none;
+  font: 1.15em/1.25 Hand;
+  opacity: 0;
+}
+.case .tool.held u {
+  opacity: 1;
+}
+.thumbed .case .knob.tool {
+  width: calc(var(--d) * 0.66);
+  height: calc(var(--d) * 0.66);
+  right: calc(var(--r) + 16px + var(--d) * 0.74);
+  bottom: calc(var(--b) + 14px + var(--d) * 1.5);
+}
+.thumbed .case .tool u {
+  display: none;
+}
+.coming {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--t) + 15 * var(--vh));
+  transform: translate(-50%, 0);
+  opacity: 0;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: 0.5em;
+  font-size: 1.35em;
+  white-space: nowrap;
+}
+.tall .coming {
+  top: calc(var(--t) + 21 * var(--vh));
+}
+.coming > span {
+  width: 3em;
+  height: 3em;
+}
+.coming b {
+  color: var(--hot);
+  font-size: 1.3em;
+}
+.coming > svg {
+  grid-column: 1/3;
+  width: 100%;
+  height: 0.5em;
+  transform-origin: left;
+}
+.coming > svg path {
+  fill: var(--hot);
+}

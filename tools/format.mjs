@@ -1,4 +1,4 @@
-// node tools/format.mjs [files...]: one statement to a line. Prettier does the JavaScript; the shaders inside template strings are laid out here, because Prettier leaves strings alone.
+// node tools/format.mjs [files...]: one statement to a line. Prettier does the JavaScript and the style sheets; the shaders inside template strings are laid out here, because Prettier leaves strings alone.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -7,7 +7,7 @@ import { parseSync } from 'rolldown/experimental'
 const walk = (d) =>
   readdirSync(d).flatMap((n) => {
     const p = join(d, n)
-    return statSync(p).isDirectory() ? walk(p) : /\.m?js$/.test(n) ? [p] : []
+    return statSync(p).isDirectory() ? walk(p) : /\.(m?js|css)$/.test(n) ? [p] : []
   })
 
 /** Lay out GLSL: a new line after every ; { and } that is not inside brackets, two spaces for each level. Directives and comments keep their own lines. ${...} is copied as it is. */
@@ -19,7 +19,7 @@ export function glsl(src, base = '') {
     i = 0
   const flush = () => {
     const t = line.trim()
-    if (t) out.push(base + '  '.repeat(Math.max(0, depth - (t.startsWith('}') ? 1 : 0))) + t)
+    if (t) out.push(base + '  '.repeat(Math.max(0, depth - (/^}(?! else)/.test(t) ? 1 : 0))) + t)
     line = ''
   }
   while (i < src.length) {
@@ -149,7 +149,7 @@ export function shaders(code, file = 'x.js') {
 if (process.argv[1]?.endsWith('format.mjs')) {
   const args = process.argv.slice(2).filter((a) => !a.startsWith('--')),
     files = args.length ? args : [...walk('src'), ...walk('tools'), ...walk('test'), ...walk('blender'), 'vite.config.js']
-  for (const f of files) {
+  for (const f of files.filter((f) => !f.endsWith('.css'))) {
     const s = readFileSync(f, 'utf8'),
       t = shaders(s, f)
     if (t !== s) writeFileSync(f, t)

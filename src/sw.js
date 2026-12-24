@@ -7,15 +7,19 @@
 const MINE = __MINE__,
   FILES = __FILES__,
   START = './',
-  BIG = /\.m4a|\/ray\.glb/ // music and the desktop car: worth having, not worth waiting for
+  // Music, cars, the finest pictures and those of every sky: worth having, not worth waiting for. (The light model of the first car comes with the game, so there is always something to drive.)
+  BIG = /\.m4a|\/car\/(?!ray_lo|ray_ink)|\/sheets\/[a-z]+-(?!ink\b)[a-z]+\.webp/,
+  SOON = /gallery|porto|sumi|works|\/ray/ // of those, what is needed first
 
 /** Asks the server whether the browser's own copy is still good. Without this, a player from before the release would install old files under the new name. */
 const sure = (f) => new Request(f, { cache: 'no-cache' })
 
-/** What is big comes afterwards, one after the other, and whatever is missing is tried again on every visit. */
-async function rest() {
-  const c = await caches.open(MINE)
-  for (const f of FILES) if (BIG.test(f) && !(await c.match(f))) await c.add(sure(f)).catch(() => {})
+/** What is big comes afterwards, one after the other, and whatever is missing is tried again on every visit. not: what this device never asks for. */
+async function rest(not) {
+  const c = await caches.open(MINE),
+    big = FILES.filter((f) => BIG.test(f) && !not?.test(f))
+  for (const f of [...big.filter((f) => SOON.test(f)), ...big.filter((f) => !SOON.test(f))])
+    if (!(await c.match(f))) await c.add(sure(f)).catch(() => {})
 }
 
 /** The start page: of the newest version that is here in full. The browser looks for a newer one at every start by itself. */
@@ -47,7 +51,7 @@ self.addEventListener('activate', (e) =>
 )
 
 self.addEventListener('message', (e) => {
-  if (e.data === 'rest') e.waitUntil(rest())
+  if (e.data?.rest) e.waitUntil(rest(e.data.not))
 })
 
 self.addEventListener('fetch', (e) => {

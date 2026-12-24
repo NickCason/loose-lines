@@ -1,7 +1,8 @@
 import * as THREE from 'three'
-import { clamp, wrapPi } from '../core/math.js'
+import { clamp, smooth, wrapPi } from '../core/math.js'
 import { OBJ_TEX, SURFACES } from '../kit/world.js'
 import { CAMERAS, Directing, findTripods } from './directing.js'
+import { moments } from './moments.js'
 
 /**
  * The flip-book: watch the run again.
@@ -16,7 +17,8 @@ import { CAMERAS, Directing, findTripods } from './directing.js'
  *     .playing .speed        true or false; 1 as it was, 0.25 slow, -1 backwards
  *     .camera .cameras       one of the names in .cameras: director chase trackside wheel helicopter orbit
  *     .shot                  the camera looking right now (the director changes it by itself)
- *     .marks                 [{ t, what, text, w }] the good moments, in order. what: smash slide jump figure pass person nib lap undo finish; w: how good, from 0 to 6
+ *     .marks                 [{ t, what, text, w }] the good moments, in order. what: smash slide gold jump plane figure pass person tool giant nib lap undo finish; w: how good, from 0 to 6
+ *     .who                   with two people (duo.js): whose drive is watched, 0 or 1. Set it to change over; the cameras and the marks are then the other one's
  *     .turn(dx, dy) .zoom(k) the orbit camera: radians round and up; k > 1 is farther away
  *     .next(dir)             jump to just before the next (1) or the last (-1) good moment
  *     .show(aspect)          draw this moment now, without waiting for the next frame (for small pictures of it); .direct.pace(t): how slow the director plays second t
@@ -27,24 +29,24 @@ export const RATE = 30
 const SUB = 4,
   CUT = 1 << 11,
   JUMP = 1.44 // physics steps per note; "this car was put down somewhere else"; square of a step no car can make by driving (1.2 m in 1/120 s)
-const NQ = 8,
+const NQ = 9,
   NM = 16,
-  NG = 3,
+  NG = 2,
   ANG = 32767 / Math.PI,
   LEAN = 20000,
   UP = 100000,
   VEL = 256,
-  ONE = 30000 // numbers noted per car, for the player on top of that, for the page; how each is squeezed into 16 bits
+  ONE = 30000 // numbers noted per car, on top of that for everybody at a wheel, for the page (and after that one more for everybody at a wheel); how each is squeezed into 16 bits
 const WHAT = { break: 1, toss: 2, knock: 3, bump: 4, trigger: 5, person: 6, flutter: 7, car: 8 }
 const q16 = (v, k) => {
   v = Math.round(v * k)
   return v > 32767 ? 32767 : v < -32767 ? -32767 : v
 }
 const near16 = (d) => d - 65534 * Math.round(d / 65534) // the short way round, for angles squeezed into 16 bits
-/** How far each wheel of the player's car is up in its arch, as hero.js draws it: from 8 cm down to 4 cm up, in a byte each, two to a number. The lean of the body says one part of it, and c.wFL to c.wRR the rest. */
+/** How far each wheel of the player's car is up in its arch, as hero.js draws it: from 10 cm down to 5 cm up, in a byte each, two to a number. The lean of the body says one part of it, and c.wFL to c.wRR the rest. */
 const WHEEL = ['wFL', 'wFR', 'wRL', 'wRR'],
   arch = (c, i) => c.Z[i] * (Math.tan(c.pitch) - Math.tan(c.gp)) - c.X[i] * (Math.tan(c.roll) - Math.tan(c.gr)) - c.heave,
-  up8 = (c, i) => Math.round(clamp((arch(c, i) + c[WHEEL[i]] + 0.08) / 0.12) * 255),
+  up8 = (c, i) => Math.round(clamp((arch(c, i) + c[WHEEL[i]] + 0.1) / 0.15) * 255),
   two = (c, i) => ((up8(c, i) << 8) | up8(c, i + 1)) - 32768
 /** A smooth curve through four evenly spaced values, from b (u = 0) to c (u = 1). */
 const curve = (a, b, c, d, u) => b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)))
@@ -103,11 +105,14 @@ export class Tape {
       I = Int16Array,
       B = Uint8Array
     this.S = S
+    this.rate = RATE
     this.on = false
     this.n = -1
     this.t0 = S.time
     this.cap = Math.round(RATE * 60 * minutes)
-    this.nq = C * NQ + NM + NG
+    const P = (this.people = S.people || 1) // the first so many cars have somebody at the wheel. About those everything is noted
+    this.who = 0 // and this is the one who is watched when the notes are read
+    this.nq = C * NQ + P * NM + NG + P
     this.P = new F(this.cap * C * 3)
     this.Q = new I(this.cap * this.nq)
     this.sub = new F(2 * 3 * C * 4)
@@ -176,6 +181,10 @@ export class Tape {
   }
 
   // ---- notes about the cars
+  /** The session as person k sees it. */
+  _seat(k) {
+    return this.S.seats?.[k] ?? this.S
+  }
   /** After every physics step. */
   step() {
     if (!this.on) return
@@ -234,28 +243,35 @@ export class Tape {
         ((c.gear & 7) << 4) |
         (Math.max(0, SURFACES.indexOf(c.surf)) << 7) |
         (this.cut & (1 << i) ? CUT : 0) |
-        (i ? 0 : (S.score.mult & 15) << 12)
+        (i < this.people ? (this._seat(i).score.mult & 15) << 12 : 0)
+      Q[q++] = q16(c.fold, ONE) // how much of a paper plane it is
     }
-    const c = S.car
-    Q[q++] = q16(c.vx, VEL)
-    Q[q++] = q16(c.vz, VEL)
-    Q[q++] = q16(c.vy, VEL)
-    Q[q++] = q16(wrapPi(c.beta), ANG)
-    Q[q++] = q16(c.spin, ONE)
-    Q[q++] = q16(c.gp, LEAN)
-    Q[q++] = q16(c.gr, LEAN)
-    Q[q++] = q16(c.y - c.gy, 2000)
-    Q[q++] = q16(c.ay, 500)
-    Q[q++] = q16(c.steer, ONE)
-    Q[q++] = q16(c.throttle, ONE)
-    Q[q++] = q16(c.boosting, ONE)
-    Q[q++] = q16(S.jolt, LEAN)
-    Q[q++] = q16(S.as?.edge ?? 0, LEAN)
-    Q[q++] = two(c, 0)
-    Q[q++] = two(c, 2) // edge: what the session told the sound about the tyres; then the wheels in their arches
+    for (let k = 0; k < this.people; k++) {
+      const c = S.cars[k],
+        me = this._seat(k)
+      Q[q++] = q16(c.vx, VEL)
+      Q[q++] = q16(c.vz, VEL)
+      Q[q++] = q16(c.vy, VEL)
+      Q[q++] = q16(wrapPi(c.beta), ANG)
+      Q[q++] = q16(c.spin, ONE)
+      Q[q++] = q16(c.gp, LEAN)
+      Q[q++] = q16(c.gr, LEAN)
+      Q[q++] = q16(c.y - c.gy, 2000)
+      Q[q++] = q16(c.ay, 500)
+      Q[q++] = q16(c.steer, ONE)
+      Q[q++] = q16(c.throttle, ONE)
+      Q[q++] = q16(c.boosting, ONE)
+      Q[q++] = q16(me.jolt, LEAN)
+      Q[q++] = q16(me.as?.edge ?? 0, LEAN)
+      Q[q++] = two(c, 0)
+      Q[q++] = two(c, 2) // edge: what the session told the sound about the tyres; then the wheels in their arches
+    }
     Q[q++] = q16(S.page.u.uSkySoak.value, ONE)
     Q[q++] = q16(Math.min(1300, S.page.u.uReveal.value.z), 25)
-    Q[q++] = (S.pos & 15) | ((S.lap & 255) << 4) | (clamp(Math.round(S.scale * 15), 1, 15) << 12) // place, lap, and how slow the slow motion was
+    for (let k = 0; k < this.people; k++) {
+      const me = this._seat(k)
+      Q[q++] = (me.pos & 15) | ((me.lap & 255) << 4) | (clamp(Math.round(S.scale * 15), 1, 15) << 12) // place, lap, and how slow the slow motion was
+    }
   }
   /** Was the curve through the notes good enough between note m - 1 and note m? If not, keep the steps in between. */
   _check(m) {
@@ -332,16 +348,27 @@ export class Tape {
   }
 
   // ---- notes about everything else
-  note(e, d) {
+  /** who: with two people, whom it is about. */
+  note(e, d, who) {
     if (e === 'go') return this.start()
     if (e === 'undone') return this.undo()
     if (!this.on) return
     if (e === 'finish') this.end = this.S.time + 4
     else if (e === 'nib') {
-      const c = this.S.car
+      const c = this.S.cars[who ?? 0]
       this._sound(WHAT.trigger, 'nib', 0, 0.75, 0, c.x, c.y, c.z)
     }
-    if (/^(pop|lap|finish|nib|figure)$/.test(e) && this.notes.length < 2000) this.notes.push({ t: this.S.time, e, d })
+    if (/^(pop|lap|finish|nib|figure|gold|held|mult|finale|tool|hurt)$/.test(e) && this.notes.length < 4000)
+      this.notes.push({ t: this.S.time, e, d, who })
+  }
+  /** Had any colour come to x z by then? t: by the clock of the session. */
+  coloured(x, z, t) {
+    const L = this.soaks
+    for (let i = L.count(t) - 1; i >= L.first; i--) {
+      const j = (i % L.cap) * 5
+      if (Math.hypot(L.v[j] - x, L.v[j + 1] - z) < L.v[j + 2]) return true
+    }
+    return false
   }
   soak(x, z, r, k, T) {
     if (!this.on) return
@@ -431,18 +458,19 @@ export class Tape {
   hear() {
     if (!this.on) return
     const S = this.S,
-      W = WHAT
+      W = WHAT,
+      mine = (e) => e.by >= 0 && e.by < this.people
     for (const e of S.solids.events) {
       const b = e.type
       if (b === 'break') this._sound(W.break, e.kind, e.by, clamp(0.25 + e.size * 0.16), e.fall || 0, e.x, e.y, e.z, e.size)
       else if (b === 'toss') this._sound(W.toss, e.kind, e.by, 0.5, 0, e.x, e.y, e.z, e.size)
       else if (b === 'knock') this._sound(W.knock, e.kind, -1, e.strength * 0.5, 0, e.x, e.y, e.z)
-      else if (b === 'bump' && e.by === 0) this._sound(W.bump, e.kind, 0, clamp(0.3 + e.strength), 0, e.x, e.y, e.z)
+      else if (b === 'bump' && mine(e)) this._sound(W.bump, e.kind, e.by, clamp(0.3 + e.strength), 0, e.x, e.y, e.z)
     }
     for (const e of S.movers.events)
       if (e.type === 'trigger') {
-        if (e.sound) this._sound(W.trigger, e.sound, 0, 0.75, 0, e.x, e.y, e.z)
-      } else if (e.by === 0) this._sound(W.bump, e.kind, 0, clamp(0.3 + e.strength), 0, e.x, e.y, e.z)
+        if (e.sound) this._sound(W.trigger, e.sound, 0, 0.75 * (e.vol ?? 1), 0, e.x, e.y, e.z)
+      } else if (mine(e)) this._sound(W.bump, e.kind, e.by, clamp(0.3 + e.strength), 0, e.x, e.y, e.z)
     for (const e of S.flocks.events) this._sound(W.flutter, 'flutter', -1, 0.5, 0, e.x, e.y, e.z)
     for (const e of S.crowd.events)
       if (e.type === 'person') this._sound(W.person, 'person', e.by, clamp(0.5 + e.speed / 60), 0, e.x, e.y, e.z)
@@ -456,6 +484,20 @@ export class Tape {
   /** The player's car has gone into the water. (Noted a moment early: in this very step it is lifted out, and from the road nobody would hear it.) */
   splash(c) {
     if (this.on) this._sound(WHAT.car, 'water', 0, 1, -0.02, c.x, c.y, c.z)
+  }
+  /** The player hoots. */
+  horn(c) {
+    if (this.on) this._sound(WHAT.car, 'horn', 0, 0.8, 0, c.x, c.y, c.z)
+  }
+  /** A chain has been cashed in: its colour runs out over the page. f: how (Session._flood). */
+  flood(c, k, f) {
+    if (!this.on) return
+    this._sound(WHAT.car, 'flood', 0, k, 0, c.x, c.y, c.z)
+    if (f) this.notes.push({ t: this.S.time, e: 'flood', d: { ...f }, who: Math.max(0, this.S.cars.indexOf(c)) })
+  }
+  /** The giant of the sheet wakes. */
+  wakes(c) {
+    if (this.on) this._sound(WHAT.car, 'waking', 0, 0.8, 0, c.x, c.y, c.z)
   }
   /** The player and another car touch. */
   bang(c, h) {
@@ -557,19 +599,21 @@ export class Tape {
     this._rows(n)
     return Math.min(1, f - n)
   }
-  /** Only where the player's car was. For cameras, which ask often. */
+  /** Only where the car of the one who is watched was. For cameras, which ask often. */
   point(t, o) {
     const u = this._turn(t)
-    this._car(0)
-    return this._place(0, u, o)
+    this._car(this.who)
+    return this._place(this.who, u, o)
   }
-  /** All the cars (or the first few), as the session draws them. V: one object per car. */
+  /** All the cars, as the session draws them. V: one object per car. cars = 1: only that of the one who is watched, into V[0]. */
   view(t, V, cars = this.C) {
     const u = this._turn(t),
       Q = this.Q,
-      w = this.nq
-    for (let i = 0; i < cars; i++) {
-      const o = V[i],
+      w = this.nq,
+      one = cars === 1
+    for (let k = 0; k < cars; k++) {
+      const o = V[k],
+        i = one ? this.who : k,
         q = i * NQ
       this._car(i)
       this._place(i, u, o)
@@ -586,12 +630,18 @@ export class Tape {
       o.brakeLight = b & 8 ? 1 : 0
       o.gear = (b >> 4) & 7
       o.surf = SURFACES[(b >> 7) & 15]
+      o.fold = clamp(this._ch(q + 8, u) / ONE)
       o.gr = 0
       o.speed = Math.abs(o.fwd)
+      if (i < this.people) this._more(i, u, o)
     }
-    this._car(0)
-    const o = V[0]
-    let q = this.C * NQ
+    return u
+  }
+  /** Everything else that is known about person k, whose car _car() has just turned to. */
+  _more(k, u, o) {
+    const Q = this.Q,
+      w = this.nq
+    let q = this.C * NQ + k * NM
     o.vx = this._ch(q++, u) / VEL
     o.vz = this._ch(q++, u) / VEL
     o.vy = this._ch(q++, u) / VEL
@@ -607,40 +657,82 @@ export class Tape {
     o.jolt = Math.max(0, this._ch(q++, u) / LEAN)
     o.edge = Math.max(0, this._ch(q++, u) / LEAN)
     o.speed = Math.hypot(o.vx, o.vz)
-    this._wheels(o, q, u)
-    q += 2
-    o.mult = (Q[this.r1 * w + 7] >> 12) & 15
+    this._wheels(o, q, u, this.S.cars[k])
+    o.mult = (Q[this.r1 * w + k * NQ + 7] >> 12) & 15
+    q = this.page
     o.sky = (Q[this.r1 * w + q] + (Q[this.r2 * w + q] - Q[this.r1 * w + q]) * u) / ONE
     q++
     const z = (Q[this.r1 * w + q] + (Q[this.r2 * w + q] - Q[this.r1 * w + q]) * u) / 25
     o.reveal = z > 1299 ? 1e6 : z
-    q++
+    q += 1 + k
     o.place = Q[this.r1 * w + q] & 15
     o.lap = (Q[this.r1 * w + q] >> 4) & 255
     o.scale = ((Q[this.r1 * w + q] >> 12) & 15) / 15 || 1
-    return u
   }
-  /** The wheels in their arches, from two notes that hold two each. */
-  _wheels(o, q, u) {
+  /** The wheels of car c in their arches, from two notes that hold two each. */
+  _wheels(o, q, u, c) {
     const Q = this.Q,
       w = this.nq
-    o.Z = this.S.car.Z
-    o.X = this.S.car.X
+    o.Z = c.Z
+    o.X = c.X
     for (let i = 0; i < 4; i++) {
       const k = q + (i >> 1),
         s = i & 1 ? 0 : 8,
         a = ((Q[this.r1 * w + k] + 32768) >> s) & 255,
         b = this.jump ? a : ((Q[this.r2 * w + k] + 32768) >> s) & 255
-      o[WHEEL[i]] = ((a + (b - a) * u) / 255) * 0.12 - 0.08 - arch(o, i)
+      o[WHEEL[i]] = ((a + (b - a) * u) / 255) * 0.15 - 0.1 - arch(o, i)
     }
   }
-  /** Which lap the player was on at second t. */
-  lap(t) {
-    return (this.raw(clamp(Math.round(t * RATE), this.first, this.n), this.C * NQ + NM + 2) >> 4) & 255
+  /** Where the numbers about the one who is watched begin in a note: vx vz vy beta spin gp gr ... */
+  get mine() {
+    return this.C * NQ + this.who * NM
   }
-  /** One number of the player's, at note n, as it was written. For looking through the whole run. */
+  /** Where those about the page begin: the sky, how far it is drawn, and then place and lap of everybody at a wheel. */
+  get page() {
+    return this.C * NQ + this.people * NM
+  }
+  /** Which lap they were on at second t. */
+  lap(t) {
+    return (this.raw(clamp(Math.round(t * RATE), this.first, this.n), this.page + NG + this.who) >> 4) & 255
+  }
+  /** Was their car picked up and put down somewhere else just before note n? */
+  cutAt(n) {
+    return !!(this.raw(n, this.who * NQ + 7) & CUT)
+  }
+  /** One number of note n as it was written. For looking through the whole run. */
   raw(n, k) {
     return this.Q[(n % this.cap) * this.nq + k]
+  }
+  /** What note n says about the one who is watched, in plain numbers. The same object every time. up: metres over the ground. */
+  read(n, o = _r) {
+    const Q = this.Q,
+      at = (n % this.cap) * this.nq,
+      q = at + this.who * NQ,
+      b = Q[q + 7],
+      m = at + this.mine,
+      g = Q[at + this.page + NG + this.who]
+    o.slide = !!(b & 1)
+    o.grounded = !!(b & 2)
+    o.cut = !!(b & CUT)
+    o.mult = (b >> 12) & 15
+    o.surf = SURFACES[(b >> 7) & 15]
+    o.yaw = Q[q] / ANG
+    o.speed = Math.hypot(Q[m], Q[m + 1]) / VEL
+    o.fold = Q[q + 8] / ONE
+    o.beta = Q[m + 3] / ANG
+    o.up = Q[m + 7] / 2000
+    o.boost = Q[m + 11] / ONE
+    o.place = g & 15
+    o.lap = (g >> 4) & 255
+    return o
+  }
+  /** Where car i was at note n, into o. */
+  spot(n, i, o) {
+    const p = ((n % this.cap) * this.C + i) * 3
+    o[0] = this.P[p]
+    o[1] = this.P[p + 1]
+    o[2] = this.P[p + 2]
+    return o
   }
 
   // ---- things the graphics card only keeps the last few of
@@ -687,6 +779,7 @@ export class Tape {
   }
 }
 const XYZ = ['x', 'y', 'z'],
+  _r = {},
   _p = { x: 0, y: 0, z: 0, yaw: 0 },
   _a = [0, 0, 0, 0],
   _b = [0, 0, 0, 0]
@@ -723,9 +816,25 @@ class History {
   }
 }
 
+/** Everything that was hit, in the order in which it shows. In the list for UNDO that is not always so: a blast reaches what is far away a little later than what is near, but whatever it throws sets off at once. */
+const inOrder = (log) => log.map((e) => ({ ...e, t: Math.min(e.t, e.b?.first ?? 1e9) })).sort((a, b) => a.t - b.t)
+
 const STAGES = 6
 /** Colour soaking into the page. On the sheet it can only grow, so to go back it is laid on again from the list. Each stamp is pressed six times as it spreads (for good), and once more, softly, at the size it has right now. */
 class Wash {
+  /** What is still spreading at the time t, in the way the page keeps it while one drives (page.stamps): some styles make something of that. */
+  spreading(t) {
+    const { n, first, cap, t: at, v } = this.log,
+      now = []
+    for (let i = n - 1; i >= first; i--) {
+      const s = i % cap,
+        age = t - at[s],
+        [x, z, r, k, T] = v.subarray(s * 5, s * 5 + 5)
+      if (age > 3) break
+      if (age >= 0 && age < T) now.unshift({ x, z, r, k, t: age, T })
+    }
+    return now
+  }
   constructor(page, log) {
     const a = page.paintRT,
       rt = () =>
@@ -912,8 +1021,7 @@ export class Flip {
       sky: U.uSkySoak.value,
       reveal: U.uReveal.value.z,
       roll: S.v.map((v) => v.rollA),
-      a: S.hero.a,
-      b: S.hero.b,
+      wheels: this.heroes.map((h) => [h.a, h.b]),
       speed: S.page.fu.uSpeed.value.clone(),
       erase: S.page.fu.uErase.value
     }
@@ -954,7 +1062,8 @@ export class Flip {
     }
     this.old.birds = (S.flocks.birds || []).map((b) => ({ at: b.at, away: b.away }))
     this.old.machines = S.movers.list.map((m) => m.at)
-    this.sc = sol.log.length
+    this.hits = inOrder(sol.log)
+    this.sc = this.hits.length
     this.tumbling = new Map()
     for (const { b } of sol.log) if (b) this._tumble(b)
     this.wash = new Wash(S.page, T.soaks)
@@ -964,11 +1073,30 @@ export class Flip {
     this.mc = -1
     this.pc = this.bc = -1
     this._ears()
-    this.marks = this._moments()
+    this.marks = moments(S)
     this.direct = new Directing(this)
     this.seen = NaN
   }
   // ---- the interface
+  /** The finished cars: one for everybody at a wheel. */
+  get heroes() {
+    return this.S.heroes ?? [this.S.hero]
+  }
+  /** The car of the one who is watched, as it is drawn now. */
+  get v() {
+    return this.S.v[this.T.who]
+  }
+  get who() {
+    return this.T.who
+  }
+  set who(k) {
+    if (k === this.T.who || !(k in this.heroes)) return
+    this.T.who = k
+    this._ears()
+    this.marks = moments(this.S)
+    this.direct = new Directing(this)
+    this.seen = NaN
+  }
   get t() {
     return this._t
   }
@@ -989,7 +1117,7 @@ export class Flip {
   _mine() {
     if (this.camera === 'orbit') return
     const C = this.S.cam.position,
-      v = this.S.v[0],
+      v = this.v,
       x = C.x - v.x,
       y = C.y - v.y - 0.5,
       z = C.z - v.z,
@@ -1034,12 +1162,19 @@ export class Flip {
     S.draw(0)
   }
 
-  /** Only look: put the cars and the camera where they are at t, and nothing else. For sound, which has to know where it is heard from. */
-  glance(t, aspect) {
+  /** Only look: put the cars and the camera where they are at t, and nothing else. For sound, which has to know where it is heard from. put: see through(). */
+  glance(t, aspect, put = null) {
     this.S.time = this.T.t0 + t
     this.T.view(t, this.S.v)
     this.seen = NaN
-    this.shot = this.direct.aim(this.camera, t, aspect, this.S.cam)
+    this.shot = put ? put(this.S.cam) : this.direct.aim(this.camera, t, aspect, this.S.cam)
+  }
+  /** Draw the page as it was at t, through a camera of one's own: put(camera) stands it where it belongs, and returns what kind it is (the names of the flip-book, or any other). */
+  through(t, put) {
+    this.seek(t)
+    this.shot = put(this.S.cam)
+    this._speedlines()
+    this.S.draw(0)
   }
 
   // ---- everything at time t
@@ -1063,9 +1198,11 @@ export class Flip {
             f1 = this._roll(n + 1, a)
           return this.angle[(n % T.cap) * this.wn + a] + (f0 * u + (f1 - f0) * u * u * 0.5) / RATE
         }
-      S.hero.a = k(0)
-      S.hero.b = k(1)
-      for (let i = 1; i < T.C; i++) V[i].rollA = k(i + 1)
+      this.heroes.forEach((h, i) => {
+        h.a = k(2 * i)
+        h.b = k(2 * i + 1)
+      })
+      for (let i = T.people; i < T.C; i++) V[i].rollA = k(i + T.people)
     }
     this._solids(now)
     this.people.at(now, this.putP)
@@ -1085,12 +1222,13 @@ export class Flip {
       T.showBursts(now)
     }
     this.wash.at(now)
+    this.S.page.spreading = this.wash.spreading(now)
   }
   /** Houses: walk along the list of hits, breaking or mending. How each break looks was worked out when it happened and is still in the old table. */
   _solids(now) {
     const S = this.S,
       sol = S.solids,
-      L = sol.log,
+      L = this.hits,
       tex = S.data.tex,
       old = this.old
     let n = 0
@@ -1166,16 +1304,20 @@ export class Flip {
   _tumble(b) {
     this.tumbling.set(b, { b: { ...b.from, q: [0, 0, 0, 1] }, n: 0, p: [0, 0, 0], q: [0, 0, 0, 1], done: false })
   }
-  /** How fast wheel a turns at note n, radians a second: 0 the player's front, 1 the rear (which spins, or stands still on the handbrake), 2 and up one per rival. */
+  /** How fast wheels turn at note n, radians a second. a: first two for everybody at a wheel, 0 the front ones, 1 the rear ones (which spin, or stand still on the handbrake); after them one per rival. */
   _roll(n, a) {
     const T = this.T,
-      f = T.raw(n, (a < 2 ? 0 : a - 1) * NQ + 5) / VEL
-    return a === 0 ? f / 0.35 : a > 1 ? f / 0.34 : ((f + (9 * T.raw(n, T.C * NQ + 4)) / ONE) / 0.36) * (T.raw(n, 7) & 4 ? 0.05 : 1)
+      driven = a < T.people * 2,
+      i = driven ? a >> 1 : a - T.people,
+      f = T.raw(n, i * NQ + 5) / VEL
+    if (!driven) return f / 0.34
+    if (a % 2 === 0) return f / 0.35
+    return ((f + (9 * T.raw(n, T.C * NQ + i * NM + 4)) / ONE) / 0.36) * (T.raw(n, i * NQ + 7) & 4 ? 0.05 : 1)
   }
   /** How far each had turned at every note, whole turns left out so that it stays exact. */
   _wheels() {
     const T = this.T,
-      w = (this.wn = T.C + 1),
+      w = (this.wn = T.C + T.people),
       W = (this.angle = new Float32Array(T.cap * w))
     for (let n = T.first + 1; n <= T.n; n++)
       for (let a = 0; a < w; a++)
@@ -1279,127 +1421,13 @@ export class Flip {
   }
   _speedlines() {
     const S = this.S,
-      v = S.v[0],
+      v = this.v,
       sp = S.page.fu.uSpeed.value,
       with_ = this.shot === 'chase' || this.shot === 'wheel'
     if (!with_) return sp.set(0.5, 0.5, 0, 0)
     const k = 90 / Math.max(1, v.speed),
       p = _v.set(v.x + v.vx * k, v.y + 6, v.z + v.vz * k).project(S.cam)
     sp.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5, clamp((v.speed - 34) / 26) * 0.55 + v.boosting * 0.6, 0.9 * clamp((v.speed - 3) / 13))
-  }
-
-  // ---- what was good
-  _moments() {
-    const T = this.T,
-      out = [],
-      add = (t, what, text, o = {}) => {
-        if (t - T.t0 < this.from - 0.05) return
-        t = clamp(t - T.t0, this.from, this.to)
-        out.push({ t, what, text, w: 1, ...o })
-      },
-      at = (n) => T.t0 + n / RATE
-    for (const { t, e, d } of T.notes) {
-      if (e === 'lap') add(t, 'lap', `lap ${d.lap}`)
-      else if (e === 'finish') add(t, 'finish', 'finish', { w: 3 })
-      else if (e === 'undo') add(t, 'undo', 'undo', { w: 0 })
-      else if (e === 'nib') add(t, 'nib', 'gold nib', { w: 2 })
-      else if (e === 'figure') add(t, 'figure', String(d?.text || d?.name || 'figure').toLowerCase(), { w: 4 })
-      else if (e === 'pop') {
-        const s = d.text || ''
-        if (d.kind === 'person') add(t, 'person', s.toLowerCase(), { w: 1.5, x: d.x, y: d.y, z: d.z })
-        else if (d.kind === 'figure' || /DONUT|DOUGHNUT|FIGURE OF|EIGHT|CIRCLE|PIROUETTE|ROUND/.test(s))
-          add(t, 'figure', s.toLowerCase(), { w: 4 })
-      }
-    }
-    // slides and jumps are in the notes about the car itself
-    let a = -1,
-      last = 0,
-      peak = 0,
-      up = -1
-    const M = T.C * NQ
-    for (let n = T.first; n <= T.n; n++) {
-      const b = T.raw(n, 7),
-        v = Math.abs(T.raw(n, 5)) / VEL,
-        on = b & 1 && b & 2 && v > 8
-      if (on) {
-        if (a < 0) {
-          a = n
-          peak = 0
-        }
-        last = n
-        peak = Math.max(peak, Math.abs(T.raw(n, M + 3)) / ANG)
-      }
-      if (a >= 0 && (n - last > 10 || n === T.n || b & CUT)) {
-        const s = (last - a) / RATE
-        if (s > 1.3 && peak > 0.3) add(at(a), 'slide', `${s.toFixed(1)} s sideways`, { len: s, w: Math.min(4, s * 0.8 + peak) })
-        a = -1
-      }
-      if (!(b & 2)) {
-        if (up < 0) up = n
-      } else if (up >= 0) {
-        const s = (n - up) / RATE
-        if (s > 0.38 && !(b & CUT)) add(at(up), 'jump', `${s.toFixed(1)} s in the air`, { len: s, w: 1 + s * 3 })
-        up = -1
-      }
-    }
-    // hits by the player close together are one smash
-    const L = T.sounds
-    let k = null
-    const done = () => {
-      if (k && (k.sum > 3.2 || k.n > 5))
-        add(k.t, 'smash', k.sum > 9 ? 'right through it' : 'smash', {
-          w: Math.min(6, 1 + k.sum * 0.25),
-          x: k.x,
-          y: k.y,
-          z: k.z,
-          len: k.last - k.t
-        })
-      k = null
-    }
-    for (let i = L.first; i < L.n; i++) {
-      const s = i % L.cap
-      if (L.by[s] !== 0 || L.what[s] !== WHAT.break) continue
-      const t = L.t[s],
-        q = s * 6,
-        z = L.v[q + 5]
-      if (k && t - k.last > 0.9) done()
-      if (!k) k = { t, last: t, sum: 0, n: 0, x: 0, y: 0, z: 0, best: 0 }
-      k.last = t
-      k.sum += z
-      k.n++
-      if (z > k.best && L.v[q] === 0) {
-        k.best = z
-        k.x = L.v[q + 2]
-        k.y = L.v[q + 3]
-        k.z = L.v[q + 4]
-      }
-    }
-    done()
-    // a place gained and kept for a second
-    if (T.C > 1) {
-      const G = M + NM + 2
-      let p = T.raw(T.first, G) & 15,
-        since = 0
-      for (let n = T.first; n <= T.n; n++) {
-        const q = T.raw(n, G) & 15
-        if (q === p) {
-          since = 0
-          continue
-        }
-        if (++since >= RATE) {
-          if (q < p && q)
-            add(
-              at(n - RATE),
-              'pass',
-              ['', 'into the lead', 'up to second', 'up to third', 'up to fourth', 'up to fifth'][q] || 'past one',
-              { w: 2.5 }
-            )
-          p = q
-          since = 0
-        }
-      }
-    }
-    return out.sort((x, y) => x.t - y.t)
   }
 
   // ---- what it sounded like
@@ -1417,6 +1445,7 @@ export class Flip {
       i: Int32Array.from(k, (x) => (L.first + (x % 8192)) % L.cap)
     }
     this.gearWas = 0
+    this.golds = this.T.notes.filter((n) => (n.e === 'gold' || n.e === 'held') && (n.who ?? this.T.who) === this.T.who)
     this.st = {
       rpm: 0,
       throttle: 0,
@@ -1436,16 +1465,16 @@ export class Flip {
   }
   /** What the ears remember from one moment to the next; the film borrows them and hands them back. */
   ears(o) {
-    const was = [this.gearWas, this.slid, this.fell]
-    ;[this.gearWas, this.slid, this.fell] = o || [0, 0, 0]
+    const was = [this.gearWas, this.slid, this.fell, this.multWas, this.glass]
+    ;[this.gearWas, this.slid, this.fell, this.multWas, this.glass] = o || [0, 0, 0, 0, 0]
     return was
   }
-  /** The engine, the tyres and the crashes between t0 and t1, heard from where the camera stands. run: how fast time is going by. A: the game's sound, or a second one that writes to a file. */
-  listen(real, t0, t1, run, A = this.S.audio) {
+  /** The engine, the tyres and the crashes between t0 and t1, heard from where the camera stands. run: how fast time is going by. A: the game's sound, or a second one that writes to a file. mix: { level, chain }, how much of the band is playing, if somebody else decides that. */
+  listen(real, t0, t1, run, A = this.S.audio, mix = null) {
     if (!A) return
     const S = this.S,
       C = S.cam,
-      v = S.v[0],
+      v = this.v,
       q = this.st,
       e = C.matrixWorld.elements,
       dx = v.x - C.position.x,
@@ -1467,33 +1496,38 @@ export class Flip {
     q.surface = v.surf
     q.boost = v.boosting
     q.edge = v.edge
-    q.chain = v.mult || 1
+    q.chain = mix ? mix.chain : v.mult || 1
     q.timeScale = run
     q.cam = ride ? 0.5 : 0.1
     A.update(real, q)
+    if (run) S.weather?.hear(A, S.time)
+    if (run) S.map.hear?.(A, S)
+    // air under paper wings. The game's own sound is told by the plane itself (tools/wings.js), in the race and in the book
+    if (run && (mix || A !== S.audio) && v.fold > 0.3) A.loop?.('glide', smooth(0.3, 0.9, v.fold) * clamp(v.speed / 42))
     if (A.sfx?.gain && A.vol)
       A.sfx.gain.setTargetAtTime(
-        (clamp(A.vol.sfx) / 0.8) ** 2 * (ride ? 1 : clamp(1.3 / (1 + (d / 17) ** 1.4), 0.12, 1)),
+        (clamp(A.vol.sfx) / 0.8) ** 2 * (ride ? 1 : clamp(1.3 / (1 + (d / 17) ** 1.4), mix?.near ?? 0.12, 1)),
         A.ctx.currentTime,
         0.04
       )
-    A.setIntensity?.(A === S.audio ? 0.35 : 0.7)
+    A.setIntensity?.(mix ? mix.level : A === S.audio ? 0.35 : 0.7)
     const pan = (x, z) => {
       const px = x - C.position.x,
         pz = z - C.position.z,
         l = Math.hypot(px, pz) || 1
       return clamp((px * e[0] + pz * e[2]) / l)
     }
-    for (let i = 1; i < S.v.length; i++) {
-      const k = S.v[i],
-        o = this.rr[i - 1],
+    const others = S.v.filter((k) => k !== v)
+    for (let i = 0; i < others.length; i++) {
+      const k = others[i],
+        o = this.rr[i],
         l = Math.hypot(k.x - C.position.x, k.z - C.position.z)
       o.rel = clamp((o.dist - l) / Math.max(1e-3, real), -60, 60) * (run > 0 ? 1 : 0)
       o.dist = l
       o.rpm = k.rpm
       o.pan = pan(k.x, k.z)
     }
-    if (S.v.length > 1) A.rivals(this.rr)
+    if (others.length) A.rivals(this.rr)
     if (run > 0 && t1 > t0 && t1 - t0 < 0.6) {
       const H = this.heard,
         L = this.T.sounds
@@ -1516,10 +1550,30 @@ export class Flip {
       if (v.gear !== this.gearWas && this.gearWas) A.shift(v.gear)
       if (v.slide && !this.slid) A.skid(v.surf)
       if (v.grounded && this.fell > 0.12) A.land(clamp(this.fell))
+      if (v.mult > (this.multWas || 99)) A.word(v.mult)
     }
+    // the glass that sings while a slide is held in the gold: 0 silent, 1 and up the seconds held
+    const g = run > 0 ? this._glass(t1) : 0
+    if (g !== (this.glass || 0)) A.gold?.(g > 0, g - 1)
+    this.glass = g
+    this.multWas = v.mult
     this.gearWas = v.gear
     this.slid = v.slide
     this.fell = v.grounded ? 0 : clamp(-v.vy / 14)
+  }
+
+  _glass(t) {
+    const L = this.golds,
+      at = this.T.t0 + t
+    let a = 0,
+      b = L.length
+    while (a < b) {
+      const m = (a + b) >> 1
+      if (L[m].t <= at) a = m + 1
+      else b = m
+    }
+    const n = L[a - 1]
+    return !n || (n.e === 'gold' && !n.d.on) || at - n.t > 4 ? 0 : n.e === 'held' ? 1 + n.d : 1 + Math.floor(n.d.t)
   }
 
   /** Put everything back the way it was before the book was opened. */
@@ -1560,8 +1614,8 @@ export class Flip {
     U.uReveal.value.z = o.reveal
     S.page.fu.uSpeed.value.copy(o.speed)
     S.page.fu.uErase.value = o.erase
-    S.hero.a = o.a
-    S.hero.b = o.b
+    this.heroes.forEach((h, i) => ([h.a, h.b] = o.wheels[i]))
+    this.T.who = 0
     S.v.forEach((v, i) => {
       v.rollA = o.roll[i]
     })
@@ -1573,10 +1627,12 @@ export class Flip {
     C.updateProjectionMatrix()
     C.updateMatrixWorld()
     this.wash.dispose()
+    S.page.spreading = null
     this.T.map = null
     const A = S.audio
     if (A) {
       A.update(0.016, { ...this.st, timeScale: 0, rpm: 0, throttle: 0, slip: 0, speed: 0, boost: 0 })
+      A.gold?.(false)
       A.setVolumes({})
     }
   }

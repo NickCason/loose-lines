@@ -1,4 +1,7 @@
 import { clamp, damp, lerp, smooth, wrapPi } from '../core/math.js'
+/** Nobody sees farther to the sides than on a wide phone: a picture that is wider still is cut out of that one, not bent. fov: degrees from bottom to top. */
+export const WIDEST = 2.2,
+  level = (fov, aspect) => (aspect > WIDEST ? (Math.atan((Math.tan((fov * Math.PI) / 360) * WIDEST) / aspect) * 360) / Math.PI : fov)
 /** The chase camera. It follows where the car is GOING and lets the car swing across the picture, so a slide shows its flank. */
 export class Chase {
   constructor(cam, ground, solids) {
@@ -24,7 +27,8 @@ export class Chase {
     this.d = 5.6
     this.first = true
   }
-  step(c, dt, aspect, { boost = 0, jolt = 0, look = 0 } = {}) {
+  /** high: 0 to 1, for whoever flies: from farther up and back, so that one sees the wings. */
+  step(c, dt, aspect, { boost = 0, jolt = 0, look = 0, high = 0 } = {}) {
     this.t += dt
     const v = c.speed,
       go = v > 4 ? Math.atan2(c.vx, c.vz) : c.yaw,
@@ -39,8 +43,8 @@ export class Chase {
         { d: 7.4, h: 2.9, l: 0.7 },
         { d: 3.5, h: 1.22, l: 0.95 }
       ][this.mode],
-      dist = M.d + f * 0.55 - boost * 0.35 + tall * 2.6,
-      h = M.h + tall * 0.7 + f * 0.05
+      dist = M.d + f * 0.55 - boost * 0.35 + tall * 2.6 + high * 1.7,
+      h = M.h + tall * 0.7 + f * 0.05 + high * 1.9
     this.d = lerp(this.d, dist, damp(4, dt))
     this.y = this.first ? c.y : lerp(this.y, c.y, damp(c.grounded ? 14 : 7, dt))
     this.first = false
@@ -69,10 +73,11 @@ export class Chase {
       n = (a) => Math.sin(this.t * 31 * a) * Math.sin(this.t * 17.3 * a + a)
     this.cam.position.set(x + n(1.1) * sh, y + n(1.7) * sh, z + n(1.3) * sh)
     this.cam.up.set(rx * clamp(c.ay * -0.0016, -0.035, 0.035), 1, rz * clamp(c.ay * -0.0016, -0.035, 0.035))
-    const L = 3.4 + f * 2
-    this.cam.lookAt(c.x + s * L, this.y + M.l + f * 0.12 + n(0.7) * sh * 0.5, c.z + co * L)
+    const L = 3.4 + f * 2,
+      low = clamp(aspect - WIDEST) * 0.55 // a very wide picture is a low one: look down a little, so that the wheels are in it
+    this.cam.lookAt(c.x + s * L, this.y + M.l - low + f * 0.12 + n(0.7) * sh * 0.5, c.z + co * L)
     this.fov = lerp(this.fov, 56 + f * 13 + boost * 7 + tall * 20, damp(4.5, dt))
-    this.cam.fov = this.fov
+    this.cam.fov = level(this.fov, aspect)
     this.cam.aspect = aspect
     this.cam.updateProjectionMatrix()
     this.cam.updateMatrixWorld()

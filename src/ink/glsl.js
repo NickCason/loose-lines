@@ -1,4 +1,16 @@
-import { DRAWN, FILL, JIG, LINE, WAX } from './crayon.js'
+import { DRAWN, FILL, LINE, WAX } from './crayon.js'
+/**
+ * smoothstep(a, b, x) for an a and a b that are numbers, times k. The graphics driver would work out the same thing, but step by step, and all of a program has to wait for its longest chain of steps (docs/INK.md, "Quick to translate").
+ * x is a piece of shader. a may be larger than b, as always.
+ */
+export const soft = (a, b, x, k = 1) => {
+  const n = (v) =>
+      String(+v.toPrecision(9))
+        .replace(/^(-?)0\./, '$1.')
+        .replace(/^-?\d+$/, '$&.'),
+    w = b - a
+  return `cubic(clamp(${x}, ${n(Math.min(a, b))}, ${n(Math.max(a, b))})${a ? ` ${a < 0 ? '+' : '-'} ${n(Math.abs(a))}` : ''}, ${n((-2 * k) / w ** 3)}, ${n((3 * k) / w ** 2)})`
+}
 // Shader source shared by everything that is drawn. MEDIUM: 0 pen and watercolour, 1 brush and ink, 2 white pencil on blueprint, 3 wax crayon (see crayon.js).
 export const HEAD = /* glsl */ `
 precision highp float;
@@ -11,10 +23,12 @@ uniform vec2 uRes;
 uniform vec3 uSun;
 uniform sampler2D uObj, uH, uPaint, uNoise;
 uniform vec4 uH0, uP0, uFog, uReveal, uEye;
-uniform vec3 uLean;
-#define OT 6
-vec4 ob(int id, int k) {
-  return texelFetch(uObj, ivec2((id & 255) * OT + k, id >> 8), 0);
+/** Where the table of things begins to speak about thing id. (Whole numbers that are multiplied take Windows' compiler twice as long as everything else.) */ ivec2 row(int id) {
+  float i = float(id), r = floor(i * .00390625);
+  return ivec2(i * 6. - r * 1536., r);
+}
+/** Number k of the six times four that are written there. */ vec4 ob(int id, int k) {
+  return texelFetch(uObj, row(id) + ivec2(k, 0), 0);
 }
 float landY(vec2 p) {
   vec2 f = clamp((p - uH0.xy) / uH0.z, vec2(0.), vec2(textureSize(uH, 0)) - 1.01);
@@ -25,130 +39,67 @@ float landY(vec2 p) {
 float paintAt(vec2 p) {
   return textureLod(uPaint, (p - uP0.xy) * uP0.zw, 0.).r;
 }
+/** abs(). (Of all things that one and fwidth() keep Windows' compiler busy longest.) */ float mag(float x) {
+  return x < 0. ? -x : x;
+}
+float cubic(float q, float k, float c) {
+  return q * q * (q * k + c);
+} // see soft() above
+/** smoothstep(a, b, x) where a and b are not known beforehand, and a is not the larger one. */ float rise(float a, float b, float x) {
+  float q = min(max(x - a, 0.) / max(b - a, 1e-6), 1.);
+  return q * q * (q * -2. + 3.);
+}
+/** atan(y, x), but once round is 1. (A table maker's sum, off by two millionths at most: the driver's own takes it twice as long.) */ float turns(float y, float x) {
+  float a = mag(x), b = mag(y), k = min(a, b) / max(max(a, b), 1e-9), s = k * k, t = ((((s * .003317591 - .01355303) * s + .02867323) * s - .05256964) * s + .1591337) * k;
+  if (b > a) t = .25 - t;
+  if (x < 0.) t = .5 - t;
+  return y < 0. ? -t : t;
+}
+/** v turned about the axis k (which is one long), by the angle a, or by an angle with this cosine and sine */ vec3 turn(vec3 v, vec3 k, float c, float s) {
+  float a = dot(k, v);
+  return cross(k, v) * s + v * c + k * (a - a * c);
+}
 vec3 turn(vec3 v, vec3 k, float a) {
-  float c = cos(a), s = sin(a);
-  return v * c + cross(k, v) * s + k * dot(k, v) * (1. - c);
+  return turn(v, k, cos(a), sin(a));
 }
 vec3 qrot(vec4 q, vec3 v) {
-  return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+  vec3 t = cross(q.xyz, v) + v * q.w;
+  return cross(q.xyz, t + t) + v;
 }
 vec4 rnd4(float s) {
-  return fract(sin(vec4(s) * vec4(12.9898, 78.233, 39.425, 93.989) * .013) * vec4(43758.5453, 22578.1459, 19642.3490, 31415.927));
+  return fract(sin(s * vec4(.1688674, 1.017029, .512525, 1.221857)) * vec4(43758.5453, 22578.1459, 19642.3490, 31415.927));
 }
 /** Is c between the reader and the car (uEye: where the car is, how wide a hole)? Then it is torn out of the picture. */ bool torn(vec3 c) {
-  if (uEye.w <= 0.) return false;
   vec3 d = uEye.xyz - cameraPosition, q = c - cameraPosition;
   float L = length(d), t = dot(q, d) / L;
-  if (t > L - 1.7 || t < -1.5) return false;
-  return length(q - d / L * t) < uEye.w * (.75 + .35 * clamp(t / L, 0., 1.));
+  return uEye.w > 0. && t < L - 1.7 && t > -1.5 && length(q - d / L * t) < (max(t / L, 0.) * .35 + .75) * uEye.w;
 }
 /** 0 blank sheet, 1 drawn: the drawing spreads out from uReveal.xy */ float drawnAt(vec2 p) {
-  return smoothstep(0., 9., uReveal.z - length(p - uReveal.xy));
+  return ${soft(0, 9, 'uReveal.z - length(p - uReveal.xy)')};
 }
-`
-// One piece (centre c) of object id: rolled whole, dropped, or blown apart. a and b are carried along (two ends of a stroke, or a point and its normal).
-export const BREAK = /* glsl */ `
-float gLand = 0., gAge = 0.;
-vec3 gAt0 = vec3(1e5); // gAt0: where the middle of the piece is now
-void moveObj(inout vec3 a, inout vec3 b, vec3 c, float seed, int id, vec4 o0, bool rod) {
-  vec4 k = ob(id, 1);
-  if (o0.w > 1.5) {
-    vec4 q = ob(id, 4);
-    vec3 d = ob(id, 5).xyz, pv = vec3(o0.x, o0.z + k.y * .5, o0.y);
-    a = qrot(q, a - pv) + pv + d;
-    c = qrot(q, c - pv) + pv + d;
-    b = rod ? qrot(q, b - pv) + pv + d : qrot(q, b);
-  }
-  gAt0 = c;
-  if (abs(o0.w - 2.) < .5) return;
-  vec4 h = ob(id, 2), m = ob(id, 3);
-  float age = uTime - h.x;
-  if (age <= 0.) return;
-  float G = 15.;
-  if (m.w > 0.) {
-    float tf = sqrt(2. * m.w / G), t = min(age, tf), dy = .5 * G * t * t;
-    float tilt = .22 * (t / tf) * (t / tf) * (fract(o0.x * 7.31) - .5);
-    vec3 pv = vec3(o0.x, o0.z, o0.y), ax = normalize(vec3(fract(o0.y * 3.7) - .5, 0., .5));
-    a = turn(a - pv, ax, tilt) + pv;
-    c = turn(c - pv, ax, tilt) + pv;
-    if (rod) b = turn(b - pv, ax, tilt) + pv;
-    a.y -= dy;
-    c.y -= dy;
-    if (rod) b.y -= dy;
-    gAt0 = c;
-    age -= tf;
-    if (age <= 0.) return;
-    h.z -= m.w;
-  }
-  gAge = age;
-  vec4 r = rnd4(seed + float(id) * 3.17);
-  vec3 rv = r.xyz * 2. - 1.;
-  float light = k.x > 4.5 && k.x < 7.5 ? 1. : 0.;
-  vec3 away = c - h.yzw;
-  float dist = length(away);
-  away /= max(dist, .4);
-  float near = 1. / (1. + dist * dist * .05);
-  vec3 v = m.xyz * (.2 + .8 * r.w) * (.25 + .75 * near) + away * (1.5 + 6. * r.x) * near + rv * 1.4;
-  v.y = abs(v.y) * .5 + 1. + 5. * r.y * near;
-  if (rod) v *= 1.15;
-  G = mix(G, 5.5, light);
-  v = mix(v, v * vec3(.6, .8, .6), light);
-  float g0 = landY(c.xz), te = (v.y + sqrt(max(v.y * v.y + 2. * G * (c.y - g0), .01))) / G;
-  float gy = max(landY(c.xz + v.xz * te), -90.) + .03 + .07 * r.z;
-  float t1 = (v.y + sqrt(max(v.y * v.y + 2. * G * (c.y - gy), .01))) / G, y, fly = age;
-  if (age < t1) y = c.y + v.y * age - .5 * G * age * age;
-  else {
-    float v2 = (G * t1 - v.y) * mix(.3, .05, light), t2 = 2. * v2 / G, u = age - t1;
-    fly = t1 + (1. - exp(-u * 3.5)) * .16;
-    y = gy + (u < t2 ? v2 * u - .5 * G * u * u : 0.);
-    gLand = smoothstep(0., max(t2, .12), u);
-  }
-  vec3 nc = vec3(c.x + v.x * fly, y, c.z + v.z * fly);
-  gAt0 = nc;
-  vec3 ax = normalize(rv + vec3(.01, .02, .03));
-  float an = (r.y - .5) * mix(26., 9., light) * (min(age, t1) + (1. - exp(-max(age - t1, 0.) * 4.)) * .12);
-  if (light > .5) an += sin(age * 5. + seed) * .5;
-  vec3 ra = turn(a - c, ax, an);
-  float flat1 = gLand * (rod ? 1. : .93);
-  ra.y *= 1. - flat1;
-  a = nc + ra;
-  if (rod) {
-    vec3 rb = turn(b - c, ax, an);
-    rb.y *= 1. - flat1;
-    b = nc + rb;
-} else {
-    b = normalize(mix(turn(b, ax, an), vec3(0., 1., 0.), flat1));
-    float keep = r.z < .3 ? 1. : 1. - smoothstep(3.5 + 5. * r.x, 5. + 5. * r.x, age);
-    a = mix(nc, a, keep);
-  }
-}
-vec3 leanIn(vec3 p, float base) {
-  float h = max(p.y - base, 0.);
-  float k = h * h / (h + 7.);
-  return p + vec3(uLean.x, 0., uLean.y) * k;
-}
-${JIG}
+//:head
 `
 // Lines of shading that stay stuck to the surface but keep the same width and spacing on the page at any distance: as you come closer, new lines grow in between.
 export const HATCH = /* glsl */ `
+/** fwidth(): how much x changes from one pixel to the next. */ float slope(float x) {
+  return mag(dFdx(x)) + mag(dFdy(x));
+}
 float ruled(vec2 uv, float ang, float gapPx, float wPx, float tone, float wob) {
-  vec2 d = vec2(cos(ang), sin(ang)), n = vec2(-d.y, d.x);
-  float x0 = dot(uv, n), y = dot(uv, d);
-  float fw = max(length(vec2(dFdx(x0), dFdy(x0))), 1e-5);
-  float L = log2(fw * gapPx * uPx), k = floor(L), f = L - k, s = exp2(k);
-  float x = x0 + (texture(uNoise, uv * .07).r - .5) * wob * .8;
-  float q = x / s, i = floor(q + .5), dd = abs(q - i) * s / fw, odd = abs(mod(i, 2.)), h = fract(sin(i * s * 12.9898 + ang * 7.) * 43758.5453);
-  float g = texture(uNoise, vec2(y / (s * 26.) + h * 7.3, h * 3.7)).r, on = smoothstep(.16, .34, g + tone * .55 - .22 * h);
-  float w = wPx * uPx * (.55 + .9 * h) * mix(1., 1. - f, odd) * (.7 + .6 * g);
-  return on * smoothstep(w + .75, w - .55, dd) * min(1., w * 1.6);
+  vec2 d = vec2(cos(ang), sin(ang));
+  float x0 = uv.y * d.x - uv.x * d.y, y = dot(uv, d), fw = max(length(vec2(dFdx(x0), dFdy(x0))), 1e-5);
+  float L = log2(fw * gapPx * uPx), k = floor(L), s = exp2(k);
+  float q = ((texture(uNoise, uv * .07).r * .8 - .4) * wob + x0) / s, i = floor(q + .5), e = q - i, h = fract(sin(i * s * 12.9898 + ang * 7.) * 43758.5453); // line number i, how far from its middle, a number of its own
+  float g = texture(uNoise, vec2(y / (s * 26.) + h * 7.3, h * 3.7)).r, w = (h * .9 + .55) * (g * .6 + .7) * wPx * uPx;
+  if (fract(i * .5) > .25) w *= 1. - L + k; // every other line is a new one
+  w = ${soft(0, 1.3, 'w + .75 - (e < 0. ? -e : e) * s / fw')} * min(w * 1.6, 1.);
+  return w * ${soft(0.16, 0.34, 'g - h * .22 + tone * .55')};
 }
 float squiggle(vec2 uv, float gapPx, float wPx, float tone) { // curly shading for leaves and clouds: contour lines of noise
-  float fw = max(length(fwidth(uv)), 1e-5), L = log2(fw * 40. * uPx), k = floor(L), f = L - k, s = exp2(k) * 9.;
-  float a = texture(uNoise, uv / s).r, b = texture(uNoise, uv / (s * 2.)).r;
-  float n = mix(a, b, f), v = n * gapPx, e = abs(fract(v) - .5), w = fwidth(v) + 1e-4;
-  return smoothstep(wPx * uPx * w + w, wPx * uPx * w - w * .3, abs(e)) * smoothstep(.35, .6, tone + n * .5 - .1);
+  float fw = max(length(fwidth(uv)), 1e-5), L = log2(fw * 40. * uPx), k = floor(L), s = exp2(-k);
+  float n = mix(texture(uNoise, uv * s * .11111111).r, texture(uNoise, uv * s * .05555556).r, L - k), v = n * gapPx, e = fract(v), w = fwidth(v) + 1e-4;
+  return ${soft(0, 1.3, 'wPx * uPx + 1. - (.5 - min(e, 1. - e)) / w')} * ${soft(0.35, 0.6, 'n * .5 - .1 + tone')};
 }
-${WAX}
+${WAX}   //:hatch
 `
 export const LOOK = /* glsl */ `
 uniform vec3 uDry, uShade, uHaze, uGlow, uPaper;
@@ -158,24 +109,21 @@ vec3 gAt = vec3(1e5); // uBeam: headlights x y z strength, uBeamD: direction x z
 // col: pigment. tone: 0 light .. 1 dark. soak: how much colour has reached this place. Returns rgb = colour on the paper, a = ink.
 vec4 drawn(vec3 pig, vec2 uv, float tone, float soak, float seed, float mat, float fade) {
   vec4 n1 = texture(uNoise, uv * .041), n2 = texture(uNoise, uv * .29 + .37);
-  float blot = n1.r * .62 + n2.r * .38, k = smoothstep(blot * .78, blot * .78 + .2, soak), rim = k * (1. - k) * 4.;
-  float ink = 0.;
+  float blot = n1.r * .62 + n2.r * .38, k = ${soft(0, 0.2, 'soak - blot * .78')}, rim = k * 4. - k * k * 4., ink = 0., a0 = fract(seed * 5.3) * .5 + .57;
   vec3 col;
-  float a0 = .82 + (fract(seed * 5.3) - .5) * .5;
+  //:drawn
+#ifndef DRAWN_RETURNS // a style whose own piece always has the last word says so in its defines, and the driver is spared the rest
 #if MEDIUM == 0
-  float sh = smoothstep(.27, .62, tone + (blot - .5) * .16);
+  float sh = ${soft(0.27, 0.62, 'blot * .16 - .08 + tone')};
   if (mat > 1.5 && mat < 2.5) ink = squiggle(uv, 7., .75, tone) * .8;
   else {
-    if (tone > .26) ink = ruled(uv, a0, uHatch.x, uHatch.y * (.35 + tone * .6), tone, uHatch.w) * smoothstep(.26, .46, tone);
-    if (tone > .66) ink = max(ink, ruled(uv, a0 - .95, uHatch.x * 1.1, uHatch.y * (.1 + tone * .55), tone - .3, uHatch.w) * smoothstep(.66, .86, tone));
+    if (tone > .26) ink = ruled(uv, a0, uHatch.x, (tone * .6 + .35) * uHatch.y, tone, uHatch.w) * ${soft(0.26, 0.46, 'tone')};
+    if (tone > .66) ink = max(ink, ruled(uv, a0 - .95, uHatch.x * 1.1, (tone * .55 + .1) * uHatch.y, tone - .3, uHatch.w) * ${soft(0.66, 0.86, 'tone')});
   }
-  float g = 1. + (n2.g - .5) * uWash.z;
-  vec3 w = mix(vec3(1.), pig, clamp(uWash.x * (.66 + .62 * blot), 0., 1.15));
-  w *= mix(vec3(1.), uShade, sh * .92);
-  w = mix(w, vec3(1.), smoothstep(.60, .82, (1. - tone) * .5 + n1.a * .28 + n1.r * .2) * uWash.y);
-  w *= g;
-  w *= 1. - rim * .22;
-  col = mix(mix(vec3(1.), uDry, sh * uWash.w + (blot - .5) * .06), w, k);
+  vec3 w = mix(vec3(1.), pig, min((blot * .62 + .66) * uWash.x, 1.15)) * mix(vec3(1.), uShade, sh * .92);
+  w = mix(w, vec3(1.), ${soft(0.6, 0.82, '.5 - tone * .5 + n1.a * .28 + n1.r * .2')} * uWash.y);
+  w *= ((n2.g - .5) * uWash.z + 1.) * (1. - rim * .22);
+  col = mix(mix(vec3(1.), uDry, sh * uWash.w + blot * .06 - .03), w, k);
   ink *= uHatch.z;
 #elif MEDIUM == 1
   float st = texture(uNoise, vec2(uv.x * .013 + uv.y * .004, uv.y * .21 + uv.x * .02) + seed).b, dryb = smoothstep(.42, .62, st + (tone - .5) * .5);
@@ -207,62 +155,7 @@ vec4 drawn(vec3 pig, vec2 uv, float tone, float soak, float seed, float mat, flo
   col = mix(col, col * 1.45 + vec3(.20, .19, .12) * (.7 + .6 * blot), bm * .8);
   ink = max(ink * (1. + bm), bm * ruled(uv, .7854, uHatch.x, .75, 1., 0.) * .34);
 #endif
-  col = mix(col, uHaze, fade * .88);
-  ink *= 1. - fade * .8;
-  return vec4(col, clamp(ink, 0., 1.));
-}
-`
-export const FILL_VS = /* glsl */ `
-in vec3 position;
-in vec4 aN, aC, aCtr;
-in vec2 aId;
-out vec3 vW, vN;
-out vec4 vC, vM;
-out float vS;
-void main() {
-  int id = int(aId.x + .5);
-  vec4 o0 = ob(id, 0);
-  vec3 p = position, n = aN.xyz;
-  float mat = floor(aN.w * 127. + .5), seed = aId.y, fr = step(31.5, mat);
-  mat -= fr * 32.;
-  vW = p;
-  float base = id > 0 ? o0.z : p.y;
-#if MEDIUM == 3
-  int bo = int(aCtr.w + .5);
-  if (bo > 15 && (o0.w < .5 || abs(o0.w - 2.) < .5)) p = jig(p, bo >> 4, id, o0); // everything is alive
-#endif
-  if (o0.w > .5) moveObj(p, n, p + aCtr.xyz * .005, seed, id, o0, false);
-  else if (mat > 1.5 && mat < 2.5) {
-    float h = max(p.y - base, 0.);
-    p.xz += vec2(sin(uTime * 1.7 + p.x * .6 + p.z * .4), cos(uTime * 1.3 + p.z * .7)) * .018 * h * uWind;
-} else if (mat > 3.5 && mat < 4.5) {
-    float w = sin(uTime * 3.1 + p.x * 1.4 + p.y * .8 + p.z * 1.1) * .07 * uWind;
-    p.z += w;
-    p.x += w * .6;
-    p.y += w * .3;
-  }
-  if (o0.w < .5) p = leanIn(p, base);
-  vec2 q = position.xz;
-  float own = paintAt(q), an = id > 0 ? paintAt(mix(q, o0.xy, .7)) : 0.;
-  float soak = max(own, an);
-  soak = soak * 1.35 - clamp((position.y - base) * .03, 0., .3) * (1. - soak);
-#if MEDIUM == 3
-  if (fr > .5) soak = uSkySoak * 1.3; // sun and moon fill in with the sky
-#endif
-  vec4 v = viewMatrix * vec4(p, 1.);
-  gl_Position = projectionMatrix * v;
-  float far = -v.z;
-  vM = vec4(soak, mat, fract(float(id) * .6180339), smoothstep(uFog.x, uFog.y, far) * (1. - .66 * fr));
-  vC = aC;
-  vN = n;
-  vS = clamp((position.y - base) * .7, 0., 1.);
-#if MEDIUM == 3
-  vM.y += 16. * float(bo & 15);
-  if (fr > .5 && cameraPosition.y > 300.) gl_Position = vec4(2., 2., 2., 1.); // from above there is no sky
-#endif
-  if (length(position.xz - uReveal.xy) > uReveal.z - 5. || (id > 0 && torn(o0.w < .5 ? position + aCtr.xyz * .005 : gAt0))) gl_Position = vec4(2., 2., 2., 1.); // paper comes after the lines
-#if MEDIUM == 3
-  if (mat > 10.5) gl_Position = projectionMatrix * v; // the fridge was there before there was a drawing
+  return vec4(mix(col, uHaze, fade * .88), min(ink - ink * fade * .8, 1.));
 #endif
 }
 `
@@ -308,107 +201,9 @@ void main() {
     o.a *= 1. - k;
   }
 #endif
+  //:fillEnd
 }
 #endif
-`
-// Pen strokes: each is a ribbon that always faces the reader, wobbles, overshoots, tapers, and boils at 8 frames a second.
-export const LINE_VS = /* glsl */ `
-in vec2 aQ;
-in vec3 aA, aB;
-in vec4 aS, aX;
-in vec2 aId;
-out vec4 vL;
-out vec4 vK;
-flat out int vKind;
-uniform float uFar;
-void main() {
-  int id = int(aId.x + .5);
-  vec4 o0 = ob(id, 0);
-  vec3 A = aA, B = aB;
-  float seed = aId.y;
-  bool br = o0.w > .5;
-  float base = id > 0 ? o0.z : min(A.y, B.y);
-  int fl = int(aX.z + .5), rank = fl & 3, kc = int(aS.y + .5);
-  vKind = kc;
-  float over = aX.x * .005;
-  vec3 dir = B - A;
-  float len = length(dir);
-  dir /= max(len, 1e-4);
-  vec4 r = rnd4(seed);
-  vec2 mid = (A.xz + B.xz) * .5;
-  float t0 = aS.z / 255., t1 = aS.w / 255.;
-  if (t0 < .002) A -= dir * over * (.35 + r.x * 1.3);
-  if (t1 > .998) B += dir * over * (.35 + r.y * 1.3);
-#if MEDIUM == 3
-  int bo = int(aX.w + .5) >> 4;
-  if (bo > 0 && (!br || abs(o0.w - 2.) < .5)) {
-    A = jig(A, bo, id, o0);
-    B = jig(B, bo, id, o0);
-  }
-#endif
-  if (br) moveObj(A, B, (A + B) * .5, seed, id, o0, true);
-  else {
-    if ((fl & 4) != 0) {
-      vec2 s1 = vec2(sin(uTime * 1.7 + A.x * .6 + A.z * .4), cos(uTime * 1.3 + A.z * .7)) * .018 * uWind;
-      A.xz += s1 * max(A.y - base, 0.);
-      B.xz += s1 * max(B.y - base, 0.);
-    }
-    A = leanIn(A, base);
-    B = leanIn(B, base);
-  }
-  vec4 va = viewMatrix * vec4(A, 1.), vb = viewMatrix * vec4(B, 1.);
-  float nearZ = -.25;
-  if (va.z > nearZ && vb.z > nearZ) {
-    gl_Position = vec4(2., 2., 2., 1.);
-    return;
-  }
-  if (va.z > nearZ) va = mix(vb, va, (nearZ - vb.z) / (va.z - vb.z));
-  if (vb.z > nearZ) vb = mix(va, vb, (nearZ - va.z) / (vb.z - va.z));
-  float t = aQ.x, dist = -mix(va.z, vb.z, t);
-  vec4 vp = mix(va, vb, t);
-  vp.xyz *= 1. - min(.02, .012 + .02 / max(dist, 1.));
-  vec4 c = projectionMatrix * vp, ca = projectionMatrix * va, cb = projectionMatrix * vb;
-  vec2 sa = ca.xy / ca.w * uRes * .5, sb = cb.xy / cb.w * uRes * .5, d = sb - sa;
-  float lp = length(d);
-  d = lp > .01 ? d / lp : vec2(1., 0.);
-  vec2 nn = vec2(-d.y, d.x);
-  float w = aS.x / 40., near = 1. / (1. + dist * .045), px = max(w * (.5 + 1.5 * near) * uLineK, .62) * uPx, T = mix(t0, t1, t);
-  if (br) px *= 1. + .5 * gLand;
-#if MEDIUM == 1
-  px *= 1.55 + 1.1 * near;
-#elif MEDIUM == 3
-  px = w * (2.5 + 2.3 * near) * uLineK * uPx * (br ? 1. + .3 * gLand : 1.) * ((kc & 7) == 0 ? .55 : 1.) * mix(1., .5, smoothstep(300., 900., dist)); // number 0 is a pencil, and pencils are for grown-ups
-#endif
-  float wob = aX.y * .01 * (uLineK * .0 + 1.);
-  float ph = seed * .37 + uBoil * 1.7;
-  float bend = (sin(T * 6.3 + ph) * .5 + sin(T * 14.1 + ph * 2.3) * .3 + sin(T * 2.2 + seed) * .9) * wob * uPx * clamp(lp / (60. * uPx), .12, 1.6) * (.7 + .6 * near);
-  float fr = (fl & 8) != 0 ? 1. : 0.;
-  float fade = smoothstep(uFog.x, uFog.y, dist) * (1. - .7 * fr), pr = 1. - .55 * smoothstep(.55, 1., T) - .25 * smoothstep(.25, 0., T) * r.z;
-  pr *= .82 + .3 * sin(T * 5. + seed);
-#if MEDIUM == 3
-  pr = .92 + .16 * sin(T * 5. + seed);
-  bend *= 2.1;
-  if (fr > .5 && cameraPosition.y > 300.) {
-    gl_Position = vec4(2., 2., 2., 1.);
-    return;
-  }
-#endif
-  if (id > 0 && torn(br ? gAt0 : (aA + aB) * .5)) {
-    gl_Position = vec4(2., 2., 2., 1.);
-    return;
-  }
-  float keep = max(fr, 1. - smoothstep(uFar * (1. - .3 * r.w), uFar, dist));
-  if (keep <= 0.) {
-    gl_Position = vec4(2., 2., 2., 1.);
-    return;
-  }
-  float rv = (length(mid - uReveal.xy) - uReveal.z) * uReveal.w + r.w * .35;
-  vK = vec4(1. - rv, float(rank), r.w, T);
-  float hw = px * pr * .5, ex = hw + 1.;
-  c.xy += (nn * (aQ.y * ex + bend) + d * (t - .5) * 1.2) / (uRes * .5) * c.w;
-  gl_Position = c;
-  vL = vec4(aQ.y * ex, hw, T * max(len, .1) * 1.7 + seed, (1. - fade * .82) * keep * (br ? 1. - smoothstep(14., 18., gAge) * step(.35, r.z) : 1.));
-}
 `
 export const LINE_FS = /* glsl */ `
 in vec4 vL, vK;
@@ -432,41 +227,39 @@ void main() {
   vec4 g = texture(uNoise, gl_FragCoord.xy * .0137 / uPx);
   a = smoothstep(w + .8, w - .4, d) * (.55 + .8 * g.g) * (.8 + .3 * n.r);
 #endif
+  //:line
   a *= vL.w * min(1., .45 + w * .75);
   int c = vKind >> 3;
-#ifdef TINT
-  if (c == 0) discard;
-  o = vec4(uAcc[c & 7], a);
-#else
-  if (c != 0) discard;
-  o = vec4(0., 0., 0., a);
-#endif
+  o = vec4(uAcc[c & 7], a); // (plain ink only touches a)
 #if MEDIUM == 3
   if (a < .1) discard;
   o = vec4(0., 0., 0., enc(float((c > 0 ? c : vKind) & 7), a));
 #endif
+  //:lineEnd
 }
 `
 
 // Mist: soft banks of bare paper that lie over what has been drawn, lines and all. Quads only: gl_VertexID tells which corner.
 export const MIST_VS = /* glsl */ `
 in vec3 position;
-in vec4 aN, aC;
-in vec2 aId;
+in vec4 aC;
+in vec2 qId;
 out vec4 vM;
 out vec3 vW;
 out vec2 vU;
 void main() {
-  int id = int(aId.x + .5), k = gl_VertexID & 3;
+  int id = int(qId.x * 65535. + .5), k = gl_VertexID & 3;
   vec4 o0 = ob(id, 0);
-  vec3 p = position, n = vec3(0., 1., 0.);
-  if (id > 0 && o0.w > .5) moveObj(p, n, p, 1., id, o0, false);
+  vec3 p = position;
+  if (id > 0 && o0.w > 1.5) { // it drifts
+    vec3 pv = vec3(o0.x, ob(id, 1).y * .5 + o0.z, o0.y);
+    p = qrot(ob(id, 4), p - pv) + pv + ob(id, 5).xyz;
+  }
   vU = vec2(k == 1 || k == 2 ? 1. : 0., k > 1 ? 1. : 0.);
   vW = p;
   vec4 v = viewMatrix * vec4(p, 1.);
   gl_Position = projectionMatrix * v;
-  vM = vec4(aC.a, -v.z, 0., 0.);
-  if (length(p.xz - uReveal.xy) > uReveal.z) vM.x = 0.;
+  vM = vec4(length(p.xz - uReveal.xy) > uReveal.z ? 0. : aC.a, -v.z, 0., 0.);
 }
 `
 export const MIST_FS = /* glsl */ `

@@ -1,6 +1,6 @@
 // node tools/undo.mjs [map] [x z]: fall into the deepest hole of a map in the real game, and check that UNDO and the rescue bring the car back to the road, standing still
 import { chromium } from 'playwright'
-const [map = 'sumi', X = 52, Z = -54] = process.argv.slice(2)
+const [map = 'works', X = 198, Z = -212] = process.argv.slice(2) // (where the holes are: tools/pits.mjs)
 setTimeout(() => {
   console.log('WATCHDOG')
   process.exit(3)

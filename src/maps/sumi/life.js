@@ -206,8 +206,8 @@ export function toad(w, S = 8.4) {
     part(w, 'toad', q, { ...P, k }, (g) => fn(g, S), {
       kind: 'foliage',
       name: 'sleeping toad',
-      range: 230,
-      trigger: { x: t.x, z: t.z, r: 11, speed: 6, again: 30, ...(k === 'body' ? { sound: 'creak', pop: 'THE TOAD LOOKS', score: 60 } : {}) }
+      always: true, // (it has something to do at the other end of the sheet)
+      trigger: { x: t.x, z: t.z, r: 11, speed: 6, again: 30, ...(k === 'body' ? { sound: 'croak', pop: 'THE TOAD LOOKS', score: 60 } : {}) }
     })
   }
 }

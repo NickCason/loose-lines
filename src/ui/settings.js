@@ -1,4 +1,5 @@
 // General notes: the settings, set out like the notes column of a drawing.
+import { clear } from '../maps/gallery/wall.js'
 import { brush, button, dress, DRAW, el, line, loop, rnd } from './ink.js'
 import { tick } from './garage.js'
 import { apple } from './install.js'
@@ -9,7 +10,9 @@ const KEYS = [
   ['up, W', 'go'],
   ['down, S', 'brake'],
   ['space', 'drift'],
-  ['shift', 'ink'],
+  ['shift, X', 'ink'],
+  ['E', 'the thing you hold'],
+  ['H', 'horn'],
   ['Z', 'undo'],
   ['C', 'camera'],
   ['R', 'back on the road'],
@@ -33,8 +36,9 @@ export class Settings {
     I.textContent = ''
     I.append(el('h2', '', 'General notes'))
     const A = el('div', 'col'),
-      B = el('div', 'col')
+      B = el('div', 'col ticks')
     I.append(A, B)
+    A.append(el('p', 'about', 'how loud'))
     const save = (o) => {
       g.save(o)
       return true
@@ -71,18 +75,19 @@ export class Settings {
     )
     this.choice(
       A,
-      'paper',
+      'picture',
       [
-        ['as needed', 'auto'],
+        ['as it runs best', 'auto'],
         ['finest', 'full'],
-        ['quick', 'light']
+        ['fastest', 'light']
       ],
       s.quality,
       (v) => {
         save({ quality: v })
         g.sheetK = v === 'full' ? 1 : v === 'light' ? 0.5 : g.sheetK
         g.resize()
-      }
+      },
+      'long'
     )
     this.check(
       B,
@@ -102,13 +107,13 @@ export class Settings {
     )
     this.check(
       B,
-      'throttle by itself',
+      'goes by itself',
       () => g.set.auto,
       (v) => save({ auto: v })
     )
     this.check(
       B,
-      'lines that boil',
+      'wobbly lines',
       () => g.set.boil,
       (v) => save({ boil: v })
     )
@@ -121,6 +126,13 @@ export class Settings {
         this.ui.shake = v ? 1 : 0
       }
     )
+    if (navigator.vibrate || navigator.getGamepads)
+      this.check(
+        B,
+        'rumble',
+        () => g.set.rumble !== false,
+        (v) => save({ rumble: v })
+      )
     if (
       document.fullscreenEnabled &&
       !apple() &&
@@ -129,7 +141,7 @@ export class Settings {
     )
       this.check(
         B,
-        'use the whole screen',
+        'whole screen',
         () => g.set.full !== false,
         (v) => {
           save({ full: v })
@@ -148,8 +160,9 @@ export class Settings {
         }
         if (sure === 1) {
           sure = 2
-          save({ best: {}, stamps: {}, coverage: {}, pages: 0, seen: {} })
-          this.ui.screens.sheets?.reset()
+          save({ best: {}, stamps: {}, coverage: {}, pages: 0, seen: {}, skies: {}, drives: 0 })
+          clear()
+          this.ui.screens.wall?.reset()
           wipe.querySelector('b').textContent = 'Clean desk'
           this.ui.sound('undo')
         }
@@ -158,7 +171,7 @@ export class Settings {
     )
     B.append(wipe)
     if (!matchMedia('(pointer: coarse)').matches) {
-      const L = el('dl', 'legend', '<h3>legend</h3>' + KEYS.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join(''))
+      const L = el('dl', 'legend', '<h3>legend</h3>' + KEYS.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(''))
       I.append(L)
       this.slip.classList.add('three')
     }
@@ -179,7 +192,7 @@ export class Settings {
     e.tabIndex = 0
     e.dataset.nav = ''
     e.setAttribute('role', 'slider')
-    e.setAttribute('aria-label', name)
+    e.setAttribute('aria-label', 'How loud: ' + name)
     e.setAttribute('aria-valuemin', 0)
     e.setAttribute('aria-valuemax', 100)
     dress(e, DRAW.loop, { over: true, cls: 'ring' })
@@ -220,8 +233,8 @@ export class Settings {
     into.append(e)
     return e
   }
-  choice(into, name, opts, now, set) {
-    const e = el('div', 'choice', `<span>${name}</span>`),
+  choice(into, name, opts, now, set, cls = '') {
+    const e = el('div', 'choice ' + cls, `<span aria-hidden="true">${name}</span>`),
       L = opts.map(([t, v]) => {
         const b = button(
           `<b>${t}</b>`,
@@ -245,6 +258,8 @@ export class Settings {
         }
       }
     mark(now)
+    e.setAttribute('role', 'group')
+    e.setAttribute('aria-label', name)
     into.append(e)
   }
   check(into, name, get, set) {

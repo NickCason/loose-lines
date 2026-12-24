@@ -18,11 +18,23 @@ const ROUGH = {
   KERB = 0.022,
   PAVED = { asphalt: 1, cobble: 1, concrete: 1, plaza: 1 }
 
+/** What is left of the grip in pouring rain, and in deep snow, where it hardly matters any more what lies underneath. */
+const RAIN = 0.76,
+  SNOW = 0.52,
+  /** Snow holds the wheels back a little, and more beside the road, where nobody has driven yet. */
+  DEEP = 0.5
+/** Size of a cell in the map of roofs, in metres. */
+const TILE = 3
+
 /** What is under a point: the road exactly where there is road (also on bridges), the land everywhere else. */
 export class Ground {
   constructor(data, road) {
     this.d = data
     this.road = road
+    /** The weather underfoot, 0 to 1. Whoever makes it rain or snow says so here. */
+    this.wet = 0
+    this.snow = 0
+    this.ramps = null // whatever stands on the road for a while: src/race/ramps.js puts itself here
     this.q = {}
     this.bridge = new Uint8Array(road.n)
     for (const [a, b] of data.bridges || [])
@@ -54,6 +66,47 @@ export class Ground {
     this.drags = pick(DRAG, 1)
     this.rough = pick(ROUGH, 0)
     this.kerbs = pick(PAVED, 0)
+    if (data.solids) this._roofs()
+  }
+  /** A coarse map of the tops of everything big that stands on the ground, for whoever flies over it. Arches, bunting and bridges hang high above the road: one flies under those, so they are left out. */
+  _roofs() {
+    const D = this.d,
+      S = D.solids,
+      w = (this.rw = Math.ceil((D.nx * 64) / TILE) + 1),
+      h = (this.rh = Math.ceil((D.nz * 64) / TILE) + 1),
+      tops = (this.tops = new Float32Array(w * h).fill(-1e9)),
+      stands = new Uint8Array(D.objects)
+    for (let i = 1; i < D.objects; i++) {
+      const o = i * 16,
+        x = S[o],
+        z = S[o + 1],
+        hx = S[o + 2] + 1.2,
+        hz = S[o + 3] + 1.2,
+        land = this.land(x, z)
+      // solid, not something you would brush aside, tall enough to matter, and standing on the ground or on something that does
+      if (!(S[o + 11] & 1) || S[o + 7] < 7 || S[o + 6] < land + 0.8 || (S[o + 5] > land + 3.5 && !stands[S[o + 10]])) continue
+      stands[i] = 1
+      const c = Math.cos(S[o + 4]),
+        s = Math.sin(S[o + 4]),
+        r = Math.hypot(hx, hz)
+      for (let b = Math.max(0, Math.floor((z - r - D.z0) / TILE)); b <= Math.min(h - 1, (z + r - D.z0) / TILE); b++)
+        for (let a = Math.max(0, Math.floor((x - r - D.x0) / TILE)); a <= Math.min(w - 1, (x + r - D.x0) / TILE); a++) {
+          const dx = D.x0 + (a + 0.5) * TILE - x,
+            dz = D.z0 + (b + 0.5) * TILE - z
+          if (Math.abs(dx * c - dz * s) < hx + TILE / 2 && Math.abs(dx * s + dz * c) < hz + TILE / 2)
+            tops[b * w + a] = Math.max(tops[b * w + a], S[o + 6])
+        }
+    }
+  }
+  /** How much of a dry day's grip the weather leaves. Drivers who look ahead ask this. */
+  get hold() {
+    return lerp(lerp(1, RAIN, this.wet), SNOW, this.snow)
+  }
+  /** Height of the roof at x z, or -1e9 where there is none. */
+  roof(x, z) {
+    const a = Math.floor((x - this.d.x0) / TILE),
+      b = Math.floor((z - this.d.z0) / TILE)
+    return this.tops && a >= 0 && b >= 0 && a < this.rw && b < this.rh ? this.tops[b * this.rw + a] : -1e9
   }
   land(x, z) {
     const D = this.d,
@@ -131,7 +184,7 @@ export class Ground {
       m1 = m[q]
     return a + u * (m0 + u * (3 * b - 2 * m0 - m1 + u * (m0 + m1 - 2 * b)))
   }
-  /** out: y, surf, grip, drag, on (on the road), s d w (road coordinates), i (hint for next time), yaw k of the road. near: see _find */
+  /** out: y, flat (the same without ramps), ramp (standing on one), surf, grip, drag, on (on the road), s d w (road coordinates), i (hint for next time), yaw k of the road. y: 40 cm above whoever asks. near: see _find */
   at(x, z, y, hint, out, near = false) {
     const R = this.road,
       n = R.n
@@ -170,11 +223,16 @@ export class Ground {
     } else if (e < 2.4) gy = lerp(ry, this.land(x, z), smooth(0.05, 2.4, e))
     else gy = this.land(x, z)
     const k = on || (e < 0.6 && !br) ? R.kind[i] : R.kinds.length + this._surf(x, z)
-    out.y = gy
+    out.y = out.flat = gy
+    out.ramp = false
     out.surf = this.names[k]
     out.kind = k
     out.grip = this.grips[k]
     out.drag = this.drags[k]
+    if (this.wet || this.snow) {
+      out.grip = lerp(out.grip * lerp(1, RAIN, this.wet), SNOW, this.snow)
+      out.drag = lerp(out.drag, on ? DEEP * 0.4 : DEEP, this.snow)
+    }
     out.on = on
     out.s = (along < 0 ? i - t : i + t) * R.ds
     out.d = d
@@ -184,14 +242,19 @@ export class Ground {
     out.k = R.k[i]
     out.edge = e
     out.roadY = ry
+    if (this.ramps) this.ramps.raise(x, z, y, out)
     return out
   }
   /** How much a wheel at this spot is lifted by stones, planks, tufts or the kerb: o.bump, in metres. o: what at() said about the spot. The pattern belongs to the place, so the same line over the same stones always feels the same. */
   bump(x, z, o) {
-    const r = this.rough[o.kind]
+    if (o.ramp) {
+      o.bump = 0
+      return
+    }
+    const r = this.rough[o.kind] * (1 - 0.75 * this.snow)
     let h = r ? r * (Math.sin(x * 3.1 + Math.sin(z * 1.3) * 1.7) + Math.sin(z * 3.7 - x * 1.9) + Math.sin((x + z) * 2.3 + 1.1) * 0.7) : 0
     if (o.edge > -0.62 && o.edge < 0.2 && this.kerbs[o.kind] && !this.bridge[o.i])
-      h += KERB * smooth(-0.62, -0.4, o.edge) * (1 - smooth(-0.05, 0.2, o.edge))
+      h += KERB * (1 - 0.75 * this.snow) * smooth(-0.62, -0.4, o.edge) * (1 - smooth(-0.05, 0.2, o.edge))
     o.bump = h
   }
 }

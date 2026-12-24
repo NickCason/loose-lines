@@ -744,3 +744,4 @@ export function climb(w) {
   for (const d of [-10.2, 10.2]) w.onRoad(M.ruler + 1, d, () => g.at(0, 0, 0, Math.PI, () => pillar(g, 'RAMP', 0.8)))
   w.crowd({ x: 144, z: -45, r: 2, n: 3, kinds: ['clerk', 'surveyor'], look: [152, -60], gap: 0.8 })
 }
+export { rtg, sawtooth, stacks }

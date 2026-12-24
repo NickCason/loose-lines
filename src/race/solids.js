@@ -105,7 +105,7 @@ export class Solids {
     t[k + 14] = imp[2]
     t[k + 15] = 0
     this.page?.touch(i)
-    this.log.push({ t: time, i, a: 0 })
+    this.log.push({ t: time, i, a: 0, by })
     this.count++
     this.events.push({
       type: 'break',
@@ -123,6 +123,41 @@ export class Solids {
     })
     this._drop(i, time, imp, by, 1)
     if (this.page) this.page.shadowDirty = true
+  }
+  /** Whatever can be broken within r metres goes, the nearest first. power: how fast a car would have to be (m/s) to do the same. by: who gets the points for it; -1 is nobody. */
+  blast(t, { x, y = null, z, r, power = 14 }, by = -1) {
+    const S = this.d.solids,
+      seen = new Set(),
+      from = this.log.length
+    for (let a = Math.floor((x - r) / C); a <= Math.floor((x + r) / C); a++)
+      for (let b = Math.floor((z - r) / C); b <= Math.floor((z + r) / C); b++)
+        for (const i of this.grid.get(a * 8192 + b) || []) {
+          if (i <= 0 || this.broken[i] || seen.has(i)) continue
+          seen.add(i)
+          const o = i * 16,
+            dx = S[o] - x,
+            dz = S[o + 1] - z,
+            far = Math.hypot(dx, dz) || 1,
+            d = Math.max(0, far - Math.max(S[o + 2], S[o + 3]) * 0.7)
+          if (d > r || S[o + 7] > power || (y !== null && (S[o + 6] < y - r || S[o + 5] > y + r))) continue
+          const k = 1 - d / r,
+            v = 8 + 12 * k,
+            at = t + d * 0.015
+          if (S[o + 11] & 4)
+            this.toss(
+              i,
+              at,
+              (dx / far) * v,
+              5 + 6 * k,
+              (dz / far) * v,
+              (hash2(i, 3) - 0.5) * 14,
+              (hash2(i, 5) - 0.5) * 9,
+              (hash2(i, 7) - 0.5) * 14,
+              by
+            )
+          else this.smash(i, at, [x, y ?? S[o + 5], z], [(dx / far) * v, 6 + 8 * k, (dz / far) * v], by)
+        }
+    for (let k = from; k < this.log.length; k++) this.log[k].t = t // it happened now, however late it shows: an UNDO takes back all of it or nothing
   }
   _drop(i, time, imp, by, lev) {
     const kids = this.kids.get(i)
@@ -149,7 +184,7 @@ export class Solids {
       t[k + 14] = imp[2] * 0.18
       t[k + 15] = drop
       this.page?.touch(j)
-      this.log.push({ t: time, i: j, a: 0 })
+      this.log.push({ t: time, i: j, a: 0, by })
       this.events.push({
         type: 'break',
         i: j,
@@ -207,7 +242,7 @@ export class Solids {
     t[k + 19] = 1
     t[k + 20] = t[k + 21] = t[k + 22] = 0
     this.page?.touch(i)
-    this.log.push({ t: time, i, a: 1, b })
+    this.log.push({ t: time, i, a: 1, by, b })
     if (this.page) this.page.shadowDirty = true
     for (const j of this.kids.get(i) || [])
       if (!this.broken[j] && S[j * 16 + 11] & 4)
@@ -321,6 +356,7 @@ export class Solids {
   }
   /** Car against everything near it. Writes into this.events. by: 0 the player, 1.. a rival. */
   car(c, time, by = 0) {
+    if (c.carried) return // (a child being helped out, see Car._lead)
     const S = this.d.solids,
       s = Math.sin(c.yaw),
       co = Math.cos(c.yaw),
@@ -442,17 +478,18 @@ export class Solids {
                 c.vx * 0.5 * k,
                 by
               )
-            if (by === 0) c.jolt = Math.max(c.jolt, 0.12)
+            c.jolt = Math.max(c.jolt, 0.12)
             continue
           }
           if (eff >= hp && i > 0) {
-            const dr = Math.min(drag, Math.max(0, 0.42 - lost))
+            const heavy = c.T?.mass ?? 1,
+              dr = Math.min(drag, Math.max(0, 0.42 - lost)) / heavy
             lost += dr
             c.vx *= 1 - dr
             c.vz *= 1 - dr
-            c.yr += (hash2(i, 5) - 0.5) * drag * 5
-            if (drag > 0.08) c.hv += drag * 4
-            c.jolt = Math.min(1, c.jolt + 0.1 + drag * 3)
+            c.yr += ((hash2(i, 5) - 0.5) * drag * 5) / heavy
+            if (drag > 0.08) c.hv += (drag * 4) / heavy
+            c.jolt = Math.min(1, c.jolt + 0.1 + (drag * 3) / heavy)
             this.smash(i, time, [hx1, c.y + 0.6, hz1], [c.vx * 1.15, 2.5 + sp * 0.1, c.vz * 1.15], by)
             continue
           }
@@ -506,12 +543,16 @@ export class Solids {
     }
     return false
   }
-  /** Two cars touching: they share the push. */
+  /** Two cars touching: they share the push, and the heavier one gets the smaller share. */
   static pair(a, b) {
     const sa = Math.sin(a.yaw),
       ca = Math.cos(a.yaw),
       sb = Math.sin(b.yaw),
-      cb = Math.cos(b.yaw)
+      cb = Math.cos(b.yaw),
+      wa = a.T?.mass ?? 1,
+      wb = b.T?.mass ?? 1,
+      ka = (2 * wb) / (wa + wb),
+      kb = (2 * wa) / (wa + wb)
     if (Math.abs(a.x - b.x) > 5.5 || Math.abs(a.z - b.z) > 5.5 || Math.abs(a.y - b.y) > 1.5) return 0
     let hit = 0
     for (const p of CIRC)
@@ -524,18 +565,18 @@ export class Solids {
           nz = dz / d,
           pen = (CR * 2 - d) / 2,
           vr = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz
-        a.x -= nx * pen
-        a.z -= nz * pen
-        b.x += nx * pen
-        b.z += nz * pen
+        a.x -= nx * pen * ka
+        a.z -= nz * pen * ka
+        b.x += nx * pen * kb
+        b.z += nz * pen * kb
         if (vr > 0) {
           const j = vr * 0.62
-          a.vx -= nx * j
-          a.vz -= nz * j
-          b.vx += nx * j
-          b.vz += nz * j
-          a.yr += clamp((sa * nz - ca * nx) * p * j * 0.05, -1, 1)
-          b.yr -= clamp((sb * nz - cb * nx) * q * j * 0.05, -1, 1)
+          a.vx -= nx * j * ka
+          a.vz -= nz * j * ka
+          b.vx += nx * j * kb
+          b.vz += nz * j * kb
+          a.yr += clamp((sa * nz - ca * nx) * p * j * ka * 0.05, -1, 1)
+          b.yr -= clamp((sb * nz - cb * nx) * q * j * kb * 0.05, -1, 1)
           hit = Math.max(hit, vr)
         }
       }

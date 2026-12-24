@@ -545,3 +545,4 @@ export function cloud(g, r, k, o = {}, jig = FLOAT, face = false) {
     )
   )
 }
+export { hoop }

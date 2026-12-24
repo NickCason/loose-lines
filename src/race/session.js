@@ -1,19 +1,24 @@
 import * as THREE from 'three'
 import { clamp, damp, lerp, rng, smooth, wrapPi } from '../core/math.js'
 import { Page } from '../ink/page.js'
+import { translated } from '../ink/rehearsal.js'
 import { Marks, Puffs, Splinters } from '../ink/marks.js'
 import { Ground } from '../car/ground.js'
 import { Car } from '../car/physics.js'
-import { Hero } from '../car/hero.js'
+import { carOf, FLEET, tuneOf } from '../car/fleet.js'
+import { heroOf } from '../car/pencil.js'
 import { Solids } from './solids.js'
 import { Crowd } from '../people/crowd.js'
 import { Flocks } from '../people/critters.js'
 import { Movers } from './movers.js'
+import { Ramps } from './ramps.js'
+import { Tools } from './tools.js'
 import { GRADES, Rivals } from './rivals.js'
 import { Bot } from './bot.js'
 import { Chase } from './camera.js'
 import { Score } from './score.js'
 import { Ring } from '../ink/ring.js'
+import { Words } from '../ink/words.js'
 import { Tape } from './replay.js'
 import { Ghost } from './ghost.js'
 
@@ -37,7 +42,7 @@ const DUST = {
   bell: 0xe2c27a
 }
 
-/** One sheet being driven on: the drawing, everyone in it, the clock, the score. mode: 'race' | 'drift' | 'free' | 'trace' (five laps alone against your own best, see ghost.js) | 'show' (menus: a bot drives, the page is painted) | 'garage' (the car alone, on clean paper). */
+/** One sheet being driven on: the drawing, everyone in it, the clock, the score. mode: 'race' | 'drift' | 'free' | 'trace' (five laps alone against your own best, see ghost.js) | 'show' (menus: a bot drives, the page is painted) | 'garage' (the car alone, on clean paper) | 'hub' (the museum: see maps/gallery/hall.js, which is a Session of its own kind). */
 export class Session {
   constructor(
     gl,
@@ -52,7 +57,12 @@ export class Session {
       paint = null,
       assist = 0.25,
       rivals = 5,
-      ink = null
+      ink = null,
+      arrive = null,
+      weather = null,
+      people = 1,
+      car = carOf(),
+      guest = null
     } = {}
   ) {
     this.gl = gl
@@ -62,11 +72,17 @@ export class Session {
     this.laps = laps
     this.audio = audio
     this.emit = emit
+    this.arrive = arrive // how the reader comes in, if not from above (see maps/gallery/door.js): a camera, and the seconds it takes
     this.r = rng(5)
-    const theme = map.theme || {}
+    this.weather = weather && new weather(this) // the sheet was opened in one of its moods: src/weather
+    const theme = this.weather?.theme || map.theme || {}
     this.page = new Page(gl, data, theme, { quality })
     this.road = this.page.road
+    this.people = people // how many there are at a wheel. They are the first cars of all, and the pencils come after them (two: see duo.js)
+    this.me = 0 // and which of them this is
+    this.rays = this.page.fu.uSpeed.value // where the lines of speed run together, and how strong they are
     this.ground = new Ground(data, this.road)
+    this.ground.oneway = /race|trace/.test(mode) // for whoever flies: which way to come down
     this.solids = new Solids(data, this.page, this.ground)
     this.crowd = new Crowd(this.page, data, map, this.ground)
     this.movers = new Movers(data, this.page, this.solids, map.movers)
@@ -75,18 +91,19 @@ export class Session {
     this.start = map.start ?? 20
     this.L = this.road.length
     const n = mode === 'race' ? rivals : 0
-    this.cars = [new Car(this.ground)]
-    this.bots = [new Bot(this.cars[0], this.road, { skill: 0.78, loose: 0.75, seed: 3 })]
+    this.cars = Array.from({ length: people }, () => new Car(this.ground, tuneOf(car))) // which car the player has: src/car/fleet.js
+    this.bots = this.cars.map((c, i) => new Bot(c, this.road, { skill: 0.78, loose: 0.75, seed: 3 + i }))
     this.rivals = n ? new Rivals(this.page, n) : null
     for (let i = 0; i < n; i++) {
-      const c = new Car(this.ground, { power: 410 })
+      const { mass } = tuneOf(FLEET.find((f) => f.grade === GRADES[i].id)),
+        c = new Car(this.ground, { power: 410, mass }) // 6B shoves, 4H is shoved
       c.assist = 0.12
       this.cars.push(c)
       this.bots.push(new Bot(c, this.road, { skill: GRADES[i].skill, loose: GRADES[i].loose, line: GRADES[i].side, seed: i + 1 }))
     }
     this.car = this.cars[0]
     this.car.assist = assist
-    this.hero = new Hero(this.page)
+    this.hero = heroOf(this.page, car)
     this.markCol = theme.marks || [
       theme.medium === 2 ? 0xffd27a : theme.medium === 1 ? 0x15151c : 0x3b3f63,
       theme.medium === 2 ? 0xdce8f7 : 0x4a4650
@@ -95,7 +112,11 @@ export class Session {
     this.marks = new Marks(this.page, [...this.markCol, 0, 0, 0, 0, 0, 0].slice(0, 8))
     this.puffs = new Puffs(this.page, quality > 0 ? 120 : 70)
     this.ring = new Ring(this.page)
+    this.words = new Words(this.page, map.noise)
     this.splint = new Splinters(this.page, quality > 0 ? 420 : 240)
+    this.ramps = this.movers.ramps = new Ramps(this.ground, this.page, this.movers.events, this.splint)
+    this.ramps.broken = this.solids.broken
+    this.ramps.sunAt = map.sunAt
     this.path = []
     this.over = new THREE.Scene()
     this.over.add(this.puffs.mesh)
@@ -107,22 +128,53 @@ export class Session {
     this.prev = this.cars.map(() => new Float32Array(NF))
     this.now = this.cars.map(() => new Float32Array(NF))
     this.v = this.cars.map(() => ({ gp: 0, gr: 0 }))
+    this.movers.me = this.v[0] // for whoever keeps an eye on you
+    this.crowd.people = this.movers.people = people
+    this.tools = new Tools(this)
+    this.weather?.begin()
     this._cover()
     this.reset()
     if (paint) this.hero.paint(paint)
-    if (!/show|garage/.test(mode)) {
+    if (!/show|garage|hub/.test(mode)) {
       this.tape = new Tape(this)
-      if (mode !== 'race') this.ghost = new Ghost(this)
+      if (mode !== 'race') this.ghost = new Ghost(this, guest)
       this.emit = (e, d) => {
         this.tape.note(e, d)
         this.ghost?.note(e, d)
         emit(e, d)
+        this.narrator?.note(e, d)
       }
+      this.narrator = map.narrator?.(this) // a sheet may have somebody who remarks on how you drive (narrator.js)
     } // notes for the flip-book (replay.js), and your best lap on tracing paper (ghost.js)
   }
   async ready() {
-    await this.hero.load()
+    await Promise.all([this.hero.load(), this.ghost?.ready()])
+    this.tools.desk?.begin()
+    this.ghost?.begin()
     return this
+  }
+  /** Everything that is going to be drawn. Found by looking: whatever keeps a scene, a few steps from here (the page, the car, the ring, the weather, the tools). Materials that are kept on their own, to be put on something later, come in one more scene. */
+  scenes() {
+    const scenes = new Set(),
+      loose = new THREE.Scene(),
+      nothing = new THREE.BufferGeometry(),
+      seen = new Set([this.gl, this.map, this.data, this.audio]),
+      look = (o, steps) => {
+        seen.add(o)
+        for (const v of Object.values(o))
+          if (v?.isScene) scenes.add(v)
+          else if (v?.isMaterial) loose.add(new THREE.Mesh(nothing, v))
+          else if (steps && v && typeof v === 'object' && !seen.has(v) && !v.isObject3D && !v.isMaterial && !(v.length > 8))
+            look(v, steps - 1)
+      }
+    look(this, 3)
+    return scenes.add(loose)
+  }
+  /** Hand all shaders to the graphics driver at once. It translates them on the side, and the cover goes on moving meanwhile; used for the first time without this, each would stop everything until it is ready. */
+  async translate() {
+    const all = new Set()
+    for (const s of this.scenes()) s.traverse((o) => [o.material].flat().forEach((m) => m?.isShaderMaterial && all.add(m)))
+    await translated(this.gl, all)
   }
   _cover() {
     const c = (this.cc = 8),
@@ -176,7 +228,13 @@ export class Session {
     this.finished = []
     this.solids.reset()
     this.crowd.reset()
+    this.hero.stains?.reset()
     this.movers.reset()
+    this.ramps.reset(this.time)
+    this.weather?.reset()
+    this.narrator?.reset()
+    this.burstLap = 0
+    this.tools.reset()
     this.flocks.reset()
     this.marks.reset()
     this.puffs.reset()
@@ -187,20 +245,19 @@ export class Session {
     this.painted = 0
     this.page.stamps.length = 0
     this.tradeT = this.lastT = 0
+    this.punches = []
+    this.floods = []
+    this.words.reset()
     this.page.washSheet(this.mode === 'show' ? 1 : 0)
     this.page.u.uSkySoak.value = this.mode === 'show' ? 1 : 0.1
     this.soakT = 0
     this.airT = 0
     this.jolt = 0
     this.lastDir = 0
-    const N = this.cars.length,
-      slot = (i) => {
-        const row = Math.floor(i / 2)
-        return [this.start - 7 - row * 8 - (i % 2) * 3.5, (i % 2 ? -1 : 1) * 2.7]
-      }
+    this.woke = false
     this.cars.forEach((c, i) => {
-      const [s, d] = slot(i === 0 ? N - 1 : i - 1),
-        p = this.road.at(s, this.mode === 'race' ? d : 0, {})
+      const [s, d] = this._grid(i),
+        p = this.road.at(s, d, {})
       c.place(p.x, p.y, p.z, p.yaw)
       c.ink = 0
       c.prog = wrapD(s - this.start, this.L)
@@ -224,6 +281,16 @@ export class Session {
     const R = this.page.u.uReveal.value
     R.set(this.car.x, this.car.z, this.mode === 'show' || this.mode === 'garage' ? 1e6 : 0, 0.045)
   }
+  /** Where car i waits for the start: metres along the road, and left of its middle. The player is the last on the grid. */
+  _grid(i) {
+    const k = i === 0 ? this.cars.length - 1 : i - 1,
+      right = k % 2
+    return [this.start - 7 - Math.floor(k / 2) * 8 - right * 3.5, this.mode === 'race' ? (right ? -2.7 : 2.7) : 0]
+  }
+  /** The sheet is to be drawn w x h, and laid into a picture of W x H (all in pixels). */
+  size(w, h, W, H) {
+    this.page.setSize(w, h, W, H)
+  }
   go() {
     this.phase = 'race'
     this.phaseT = 0
@@ -243,7 +310,7 @@ export class Session {
       this._after(real, aspect)
       return
     }
-    if (this.phase === 'intro' && this.phaseT > (this.skip ? 0.1 : 3.6)) {
+    if (this.phase === 'intro' && this.phaseT > (this.skip ? 0.1 : (this.arrive?.secs ?? 3.6))) {
       this.phase = 'grid'
       this.phaseT = 0
       this.count = 4
@@ -266,6 +333,7 @@ export class Session {
     if (inp?.undo) this.undo()
     if (inp?.reset) this.putBack()
     if (inp?.cam) this.chase.mode = (this.chase.mode + 1) % 3
+    if (inp?.tool) this.tools.use(this.car)
     let k = 0
     while (this.acc >= H && k++ < 14) {
       this.acc -= H
@@ -284,21 +352,27 @@ export class Session {
       C = this.cars,
       I = bot ? this.bots[0].step(H) : inp || {}
     this.tick++
+    this.weather?.step(t)
+    this.ramps.step(t, C)
+    if (race) this.tools.step(t, H)
+    this.narrator?.step(t)
     this.car.ink = this.score.ink
     for (let i = 0; i < C.length; i++) {
       const c = C[i],
-        q = i ? this.bots[i].step(H) : I
-      c.step(H, race ? q : { steer: i ? 0 : I.steer || 0, throttle: 0, brake: 1, hand: true })
-      if (i === 0 && this.phase !== 'finish') {
-        if (c.shifted) this.audio?.shift(c.gear)
-        if (c.kicked) this.audio?.skid(c.surf)
+        own = i < this.people,
+        q = this.tools.hands(i, this.wish(i, I))
+      c.step(H, race ? q : { steer: own ? q.steer || 0 : 0, throttle: 0, brake: 1, hand: true })
+      if (race) this.tools.push(i, t, H)
+      if (own && this.phase !== 'finish') {
+        if (c.shifted) this.audio?.shift(c.gear, i)
+        if (c.kicked) this.audio?.skid(c.surf, i)
       }
       if (!race) {
         c.vx *= 0.9
         c.vz *= 0.9
-        c.rpm = Math.max(c.rpm, 0.12 + (i ? 0.4 : I.throttle || 0) * 0.62 * (0.8 + 0.2 * Math.sin(t * 40)))
+        c.rpm = Math.max(c.rpm, 0.12 + (own ? q.throttle || 0 : 0.4) * 0.62 * (0.8 + 0.2 * Math.sin(t * 40)))
       }
-      if (i === 0 || (this.tick + i) % 2 === 0) this.solids.car(c, t, i)
+      if (own || (this.tick + i) % 2 === 0) this.solids.car(c, t, i)
       if (c.c.edge < 15) {
         let ds = c.s - c.ls
         if (ds > this.L / 2) ds -= this.L
@@ -314,23 +388,28 @@ export class Session {
     }
     for (let i = 0; i < C.length; i++)
       for (let j = i + 1; j < C.length; j++) {
+        if (this.tools.apart(i, j, t)) continue
         const h = Solids.pair(C[i], C[j])
-        if (h > 1.5 && i === 0) {
-          this.car.jolt = Math.max(this.car.jolt, clamp(h / 14))
-          this.audio?.hit('car', clamp(h / 12), 0)
-          this.tape?.bang(C[j], h)
-          if (h > 5 && t - (this.tradeT || 0) > 1.5 && ((this.tradeT = t), true))
-            this._pop('TRADED PAINT', C[j].x, C[j].y + 1.4, C[j].z, 40, 0.4)
-        }
+        if (h > 1.5 && i < this.people) this._touched(i, j, h, t)
       }
     if (this.tick % 2 === 0) this.solids.bodiesStep(H * 2, t)
     if (this.tick % 3 === 0) this.crowd.step(t, C)
-    if (this.tick % 2 === 0) this.movers.step(t, C)
+    if (this.tick % 2 === 0) {
+      this.movers.lap = this.lap
+      this.movers.finale = this.finale
+      this.movers.calm = !this.chase.rough
+      this.movers.over = this.done
+      this.movers.bell = this.finale || (/race|trace/.test(this.mode) && this.lap === this.laps - 1)
+      this.movers.step(t, C)
+      this.words.step(t, C)
+    }
     if (this.tick % 9 === 0) {
       this.flocks.step(t, C, this.bangs)
       this.bangs.length = 0
     }
     if (race) this._rules(I)
+    this._run(t)
+    if (race) this.hero.stains?.step(t, this.car)
     this.tape?.hear()
     this._events(t)
     this.tape?.step()
@@ -341,10 +420,40 @@ export class Session {
       this._remember()
     }
   }
+  /** What does the driver of car i want? I: the player's own wishes. */
+  wish(i, I) {
+    return i ? this.bots[i].step(H) : I
+  }
+  /** Car i, with somebody at the wheel, and car j have run into each other, h metres a second hard. */
+  _touched(i, j, h, t) {
+    const c = this.cars[i],
+      o = this.cars[j]
+    c.jolt = Math.max(c.jolt, clamp(h / 14))
+    this.audio?.hit('car', clamp(h / 12), 0)
+    this.tape?.bang(o, h)
+    if (h > 4) this.tools.remarks.bump(j)
+    if (h > 5 && t - (this.tradeT || 0) > 1.5 && ((this.tradeT = t), true)) this._pop('TRADED PAINT', o.x, o.y + 1.4, o.z, 40, 0.4)
+  }
+  /** The end is near: the last lap, the last forty seconds of a drift, or a free sketch that has gone on for two minutes. Then the giant of the sheet wakes. */
+  get finale() {
+    return this.mode === 'drift'
+      ? this.raceT > 80
+      : this.mode === 'free'
+        ? this.raceT > 120
+        : this.lap >= this.laps && this.phase !== 'intro'
+  }
   _rules(I) {
     const c = this.car,
       S = this.score,
       t = this.time
+    if (this.woke !== this.finale) {
+      this.woke = this.finale
+      if (this.woke && this.map.giant) {
+        this.emit('finale', this.map.giant)
+        this.audio?.hit('waking', 0.8, 0)
+        this.tape?.wakes(c)
+      }
+    }
     if (!this.done) {
       this.raceT += H
       this.lapT += H
@@ -357,7 +466,10 @@ export class Session {
     if (wasBoost && c.grounded) S.ink = Math.max(0, S.ink - H * (this.mode === 'free' ? 0.12 : 0.36))
     if (!this.done && this.mode !== 'show') {
       const r = S.tick(H, c, c.grounded)
-      if (r?.bank) this.emit('bank', r.bank)
+      if (r?.bank) {
+        this.emit('bank', r.bank)
+        this._flood(r.bank.v)
+      }
       if (r?.up) {
         this.emit('mult', S.mult)
         this.audio?.word(S.mult)
@@ -385,6 +497,8 @@ export class Session {
         this.goldBeat = true
         const n = Math.floor(g)
         this.audio?.gold?.(true, n)
+        if (n === 1 && this.map.golden)
+          this.movers.events.push({ type: 'trigger', x: c.x, y: c.y, z: c.z, sound: this.map.golden, score: 0 })
         this.emit('held', n)
         if (n === 2 || n === 4 || n === 7 || (n > 7 && n % 4 === 0))
           this._pop(n === 2 ? 'HELD' : n === 4 ? 'STILL HELD' : 'GOLDEN LINE', c.x, c.y + 2, c.z, n * 60, 0.6, 'gold')
@@ -467,9 +581,13 @@ export class Session {
     }
     const D = this.data
     if (c.x < D.x0 + 6 || c.z < D.z0 + 6 || c.x > D.x0 + D.nx * 64 - 6 || c.z > D.z0 + D.nz * 64 - 6) this.putBack()
-    for (let i = 1; i < this.cars.length; i++) {
-      const k = this.cars[i]
-      if ((k.wet && k.grounded) || Math.abs(k.d) > k.roadW * 1.6 + 14) this._back(k)
+    for (let i = this.people; i < this.cars.length; i++) {
+      const k = this.cars[i],
+        b = this.bots[i]
+      if ((k.wet && k.grounded) || (!k.wings && Math.abs(k.d) > k.roadW * 1.6 + 14) || b.tries > (k.on ? 1 : 0)) {
+        this._back(k)
+        b.tries = b.back = 0
+      }
     }
   }
   _finish() {
@@ -485,6 +603,7 @@ export class Session {
     return {
       mode: this.mode,
       map: this.map.id,
+      mood: this.map.mood?.id,
       place: this.place,
       of: this.cars.length,
       time: this.raceT,
@@ -498,6 +617,111 @@ export class Session {
     }
   }
   // ---- what happened
+  /** A chain is cashed in, and its colour runs ahead down the street, faster than any car: the better the chain, the farther. That is what long chains are for. */
+  _flood(v) {
+    if (v < 250) return
+    const c = this.car,
+      size = Math.sqrt(v),
+      r = clamp(17 + size * 0.2, 20, 36),
+      ahead = c.speed > 3 ? Math.atan2(c.vx, c.vz) : c.yaw,
+      k = clamp(size / 110, 0.15, 1)
+    this.floods.push({
+      t: this.time,
+      n: Math.ceil(clamp(24 + size * 1.6, 40, 220) / (r * 0.75)),
+      i: 0,
+      r,
+      s: Math.abs(c.d) < c.roadW / 2 + 8 ? c.s : null, // somewhere out in the fields there is no street to run down
+      way: Math.cos(ahead - this.road.yaw[c.hint]) < 0 ? -1 : 1,
+      x: c.x,
+      z: c.z,
+      yaw: ahead
+    })
+    this.audio?.hit('flood', k, 0)
+    this.tape?.flood(c, k, this.floods[this.floods.length - 1])
+    this.movers.fire('flood', this.time) // whoever on this sheet has an opinion about colour
+  }
+  /** One step of every colour that is on its way. */
+  _run(t) {
+    for (const f of this.floods)
+      while (f.i < f.n && t >= f.t + f.i * 0.13) {
+        const far = f.r * (0.35 + 0.75 * f.i++),
+          p = f.s === null ? { x: f.x + Math.sin(f.yaw) * far, z: f.z + Math.cos(f.yaw) * far } : this.road.at(f.s + f.way * far, 0, _spot)
+        this.page.soak(p.x, p.z, f.r, 1, 0.9)
+        this._colour(p.x, p.z, f.r * 0.9)
+        this.crowd.cheer(t, p.x, p.z, f.r)
+        this.bangs.push([p.x, p.z])
+      }
+    if (this.floods.length && this.floods[0].i >= this.floods[0].n) this.floods.shift()
+  }
+  /** The horn: birds go up, and whoever is in the way makes room. */
+  honk() {
+    if (this.phase !== 'race' || this.mode === 'show') return
+    const c = this.car
+    this.audio?.horn?.()
+    this.tape?.horn(c)
+    this.bangs.push([c.x, c.z])
+    this.crowd.honk(this.time, c)
+  }
+  /** Something enormous has happened at x y z: two or three frames of pure ink (impact() in src/ink/glsl2.js). k: 0 to 1. Rare on purpose, and never for people who have switched the shaking off. */
+  punch(k, x, y, z) {
+    const last = this.punches[this.punches.length - 1]
+    if (this.mode === 'show' || !this.chase.rough || (last && this.time - last.t < 1.1)) return
+    this.punches.push({ t: this.time, k, x, y, z })
+    this.jolt = Math.max(this.jolt, k)
+  }
+  /** The noise of it, as letters: on the edge of the road a little ahead, on the side where it happened, so that the reader sees it before it is behind them. */
+  _loud(e, t) {
+    if (this.mode === 'show') return
+    const c = this.car,
+      v = Math.hypot(c.vx, c.vz) || 1,
+      ux = c.vx / v,
+      uz = c.vz / v,
+      side = (e.x - c.x) * uz - (e.z - c.z) * ux > 0 ? 1 : -1,
+      onRoad = Math.abs(c.d) < this.road.at(c.s, 0, {}).w / 2 + 6 && ux * Math.sin(c.yaw) + uz * Math.cos(c.yaw) > 0.5
+    let x = e.x + ux * (3 + v * 0.42) + uz * side * 3.4,
+      z = e.z + uz * (3 + v * 0.42) - ux * side * 3.4
+    if (onRoad) {
+      const q = this.road.at((c.s + 8 + v * 0.5) % this.L, 0, {}),
+        d = side * (q.w / 2 - 0.8)
+      x = q.x + Math.cos(q.yaw) * d
+      z = q.z - Math.sin(q.yaw) * d
+    }
+    const yaw = Math.atan2(this.cam.position.x - x, this.cam.position.z - z)
+    this.words.crash(e.kind, e.i, {
+      t,
+      x,
+      y: this.ground.at(x, z, c.y + 2, -1, _g).y + 0.05,
+      z,
+      yaw,
+      size: clamp(1.4 + e.size * 0.3 + v * 0.025, 1.8, 3.6)
+    })
+  }
+  /** Something enormous has put a foot down (movers.js): the picture jumps, dust flies in a ring, birds and people leave, and the paper there takes up colour. */
+  _stomp({ x, y, z, stomp: k }) {
+    this.thud = k * clamp(1.3 - Math.hypot(x - this.car.x, z - this.car.z) / 90) // what is felt of it (src/core/feel.js)
+    this.jolt = Math.max(this.jolt, k * 0.9)
+    this.bangs.push([x, z])
+    this.crowd.scatter(this.time, x, z, 12 + 10 * k)
+    if (this.mode !== 'show' && !this.done) this.page.soak(x, z, 9 + 8 * k, 1, 0.7)
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * 6.283 + this.r() * 0.5,
+        s = Math.sin(a),
+        o = Math.cos(a)
+      this._dust(x + s * 2, y + 0.3, z + o * 2, 0.9 + k, 0xe9dcc4, 0.8, s * 7, o * 7)
+    }
+  }
+  /** Which frame of a punch is on now? Worked out from the clock, so slow motion holds it and UNDO takes it back. */
+  _punched() {
+    const U = this.page.u.uImpact.value,
+      P = this.punches
+    let i = P.length - 1
+    while (i >= 0 && P[i].t > this.time) i--
+    const age = i < 0 ? 1 : this.time - P[i].t
+    U.y = age < 0.02 ? 1 : age < 0.042 ? 2 : age < 0.07 ? 3 : 0
+    if (!U.y) return
+    _p.set(P[i].x, P[i].y, P[i].z).project(this.cam)
+    U.set(P[i].k, U.y, clamp(_p.x * 0.5 + 0.5, -0.2, 1.2), clamp(_p.y * 0.5 + 0.5, -0.2, 1.2))
+  }
   _pop(text, x, y, z, points = 0, step = 0.25, kind = '') {
     if (this.mode === 'show' || this.done) return
     const up = this.score.add(points, step)
@@ -561,6 +785,7 @@ export class Session {
         }
         if (near < 60 && !e.fall)
           this.splint.burst(e.x, e.y, e.z, Math.min(34, Math.round(5 + e.size * 6)), Math.min(3, e.size), c.vx * 0.55, 4, c.vz * 0.55, t)
+        if (e.by === 0 && big && !e.fall && c.speed > 9) this._loud(e, t)
         if (e.by === 0) {
           S.stats.smashed++
           if (!this.done && this.mode !== 'show') this.page.soak(e.x, e.z, 4 + e.size, 1, 1.2)
@@ -570,6 +795,7 @@ export class Session {
               if (S.groupN === 3) {
                 S.stats.houses++
                 this._pop('NEW DOOR', e.x, e.y + 1, e.z, 250, 1, 'big')
+                this.punch(0.6 + c.speed / 120, e.x, e.y, e.z)
               }
             } else {
               S.group = e.group
@@ -606,8 +832,14 @@ export class Session {
     E.length = 0
     for (const e of this.movers.events) {
       if (e.type === 'trigger') {
-        if (e.sound) this.audio?.hit(e.sound, 0.75, this._pan(e.x, e.z))
+        if (e.sound) this.audio?.hit(e.sound, 0.75 * (e.vol ?? 1), this._pan(e.x, e.z))
+        if (e.stomp) this._stomp(e)
+        if (e.shout) this.words.shout(e.shout.text, { t, x: e.x, y: e.y, z: e.z, yaw: Math.atan2(c.x - e.x, c.z - e.z), ...e.shout })
+        if (e.punch && Math.hypot(e.x - c.x, e.z - c.z) < 90) this.punch(e.punch, e.x, e.y, e.z)
         if (e.pop) this._pop(e.pop, e.x, e.y, e.z, e.score, 0.3)
+      } else if (e.type === 'soak') {
+        this.page.soak(e.x, e.z, e.r, 1, 2)
+        this._colour(e.x, e.z, e.r)
       } else if (e.by === 0) {
         this.audio?.hit(e.kind, clamp(0.3 + e.strength), this._pan(e.x, e.z))
         this.jolt = Math.max(this.jolt, e.strength)
@@ -628,7 +860,7 @@ export class Session {
         if (e.by === 0) {
           S.stats.figures++
           this.emit('person', e)
-          this._pop(this.map.person || 'SCALE FIGURE', e.x, e.y + 1.3, e.z, 25, 0.15, 'person')
+          this._pop(this.map.person || 'SCRIBBLED!', e.x, e.y + 1.3, e.z, 25, 0.15, 'person')
         }
       } else if (e.type === 'dive' && e.by === 0) {
         S.stats.close++
@@ -645,10 +877,14 @@ export class Session {
       dt = real * Math.max(0.05, this.scale),
       A = this.audio
     this.page.fu.uErase.value = this.phase === 'rewind' ? 1 : 0
+    if (A) this.weather?.hear(A, t)
+    if (A) this.map.hear?.(A, this)
     this.shot = ((this.shot || 0) + 1) % 2
     if (this.phase !== 'rewind') {
-      this.cars.forEach((k, i) => {
-        if (i && (this.shot + i) % 2) return
+      const all = this.me ? [] : this.cars // with two people everybody's tyres are drawn once, not twice
+      all.forEach((k, i) => {
+        const own = i < this.people
+        if (!own && (this.shot + i) % 2) return
         const x = k.x,
           s = Math.sin(k.yaw),
           co = Math.cos(k.yaw),
@@ -656,24 +892,25 @@ export class Session {
           sl = k.slide ? clamp(0.25 + a * 1.3) : clamp(k.spin * 0.8 - 0.1) + (k.brakeLight && k.speed > 9 ? 0.35 : 0),
           on = k.grounded ? sl : 0
         for (const q of [1, -1]) {
-          const px = x - s * 1.28 + co * q * 0.88,
-            pz = k.z - co * 1.28 - s * q * 0.88
+          const { zF, xF, zR, xR } = k.T,
+            px = x - s * zR + co * q * (xR + 0.01),
+            pz = k.z - co * zR - s * q * (xR + 0.01)
           this.marks.put(
             i * 4 + (q > 0 ? 0 : 1),
             px,
             this.ground.land !== undefined ? this._gy(px, pz, k) : k.y,
             pz,
             k.speed > 2 ? Math.atan2(k.vx, k.vz) : k.yaw,
-            i ? 0.26 : 0.36,
+            own ? 0.36 : 0.26,
             on,
             t,
-            i ? 1 : 0
+            own ? 0 : 1
           )
-          if (!i) {
-            const fx = x + s * 1.36 + co * q * 0.86,
-              fz = k.z + co * 1.36 - s * q * 0.86
+          if (own) {
+            const fx = x + s * zF + co * q * xF,
+              fz = k.z + co * zF - s * q * xF
             this.marks.put(
-              2 + (q > 0 ? 0 : 1),
+              i * 4 + 2 + (q > 0 ? 0 : 1),
               fx,
               this._gy(fx, fz, k),
               fz,
@@ -688,6 +925,14 @@ export class Session {
       })
       this.soakT -= dt
       const heat = c.slide && c.grounded ? clamp(Math.abs(c.beta) * 1.5) * smooth(4, 14, c.speed) : 0
+      if (this.map.burst && this.mode !== 'show' && heat > 0.3 && this.burstLap !== this.lap) {
+        // the first real slide of a lap, on a sheet that asks for it: its colour comes all at once, so that nobody can miss what sliding is for
+        const { r, sound } = this.map.burst
+        this.burstLap = this.lap
+        this.page.soak(c.x, c.z, r, 1, 0.75)
+        this._colour(c.x, c.z, r * 0.8)
+        this.movers.events.push({ type: 'trigger', x: c.x, y: c.y, z: c.z, sound, score: 0 })
+      }
       if (this.mode !== 'show' && (heat > 0.12 || c.boosting > 0.4) && this.soakT <= 0) {
         this.soakT = 0.085
         const r = (6.5 + heat * 8 + c.boosting * 2) * (this.map.reach || 1)
@@ -732,16 +977,17 @@ export class Session {
     }
     const sk = this.page.u.uSkySoak,
       cv = this.painted / Math.max(1, this.cellN)
-    if (this.mode !== 'show') sk.value = lerp(sk.value, clamp(0.12 + cv * 1.5), damp(0.8, real))
+    if (this.mode !== 'show' && !this.me) sk.value = lerp(sk.value, clamp(0.12 + cv * 1.5), damp(0.8, real))
     this.jolt = Math.max(this.jolt * (1 - 7 * real), c.jolt * 0.9)
-    if (this.phase === 'intro') this._introCam(aspect)
+    if (this.phase === 'intro') this.arrive ? this.arrive(this, aspect) : this._introCam(aspect)
     else if (this.phase === 'finish' && this.phaseT > 1.6) this._orbit(real, aspect)
     else
       this.chase.step({ ...v, speed: c.speed, fwd: c.fwd, slide: c.slide, grounded: c.grounded, ay: c.ay }, real, aspect, {
         boost: c.boosting,
-        jolt: this.jolt
+        jolt: this.jolt,
+        high: this.tools.high(this.time, this.me)
       })
-    const sp = this.page.fu.uSpeed.value,
+    const sp = this.rays,
       vp = _v.set(c.x + (c.vx / Math.max(1, c.speed)) * 90, c.y + 6, c.z + (c.vz / Math.max(1, c.speed)) * 90).project(this.cam)
     sp.set(vp.x * 0.5 + 0.5, vp.y * 0.5 + 0.5, clamp((c.speed - 34) / 26) * 0.55 + c.boosting * 0.6, smooth(3, 16, c.speed) * 0.9)
     if (A && this.phase !== 'finish') {
@@ -795,7 +1041,7 @@ export class Session {
     this.scrape = Math.max(0, (this.scrape || 0) - real * 8)
   }
   _gy(x, z, c) {
-    return this.ground.at(x, z, c.y + 0.4, c.hint, (this.gq ||= {})).y
+    return this.ground.at(x, z, c.y + 0.4, c.hint, (this.gq ||= {})).flat // under a ramp, not on it: the ramp will be gone, and the marks stay
   }
   _colour(x, z, r) {
     const c = this.cc,
@@ -826,13 +1072,17 @@ export class Session {
     })
   }
   draw(real) {
-    const v = this.v[0]
-    this.hero.pose(v, this.phase === 'rewind' ? -real * 2.6 : real * this.scale)
+    this._pose(real)
+    this._show(real)
+  }
+  /** Everything that moves is put where it is now. */
+  _pose(real) {
+    this.hero.pose(this.v[0], this.phase === 'rewind' ? -real * 2.6 : real * this.scale)
     if (this.rivals)
-      for (let i = 1; i < this.cars.length; i++) {
+      for (let i = this.people; i < this.cars.length; i++) {
         const q = this.v[i]
         q.rollA = (q.rollA || 0) + (q.fwd / 0.34) * real * this.scale
-        this.rivals.place(i - 1, {
+        this.rivals.place(i - this.people, {
           x: q.x,
           y: q.y + q.heave,
           z: q.z,
@@ -840,18 +1090,27 @@ export class Session {
           pitch: q.pitch,
           roll: q.roll - q.gr + q.gr,
           steer: q.wheelA,
-          spin: q.rollA
+          spin: q.rollA,
+          rub: this.tools.pale(i, this.time)
         })
       }
-    {
-      const e = this.cam.matrixWorld.elements,
-        l = Math.hypot(e[8], e[10]) || 1
-      this.crowd.cull(this.cam.position.x, this.cam.position.z, -e[8] / l, -e[10] / l)
-      this.flocks.frame(this.time, this.cam.position.x, this.cam.position.z, -e[8] / l, -e[10] / l)
-      this.movers.frame(this.time, this.cam.position.x, this.cam.position.z)
-    }
+    this.movers.frame(this.time, this.cam.position.x, this.cam.position.z)
+    this.ramps.frame(this.time)
+    this.tools.frame(this.time, real)
+    this.words.frame(this.time)
+    const beat = this.audio?.beat?.()
+    this.page.u.uStutter.value = this.chase.rough ? 1 : 0
+    this.page.u.uBeat.value = this.chase.rough ? (1 - (beat ? beat.phase : (this.time * 1.8) % 1)) ** 2 : 0
+  }
+  /** And the picture of it, as this.cam sees it. */
+  _show(real) {
+    const v = this.v[0],
+      e = this.cam.matrixWorld.elements,
+      l = Math.hypot(e[8], e[10]) || 1
+    this.crowd.cull(this.cam.position.x, this.cam.position.z, -e[8] / l, -e[10] / l, 125 * (this.page.reach ?? 1))
+    this.flocks.frame(this.time, this.cam.position.x, this.cam.position.z, -e[8] / l, -e[10] / l)
     this.page.u.uEye.value.set(v.x, v.y + 0.7, v.z, /garage/.test(this.mode) ? 0 : 1.9)
-    if (this.page.theme.medium === 2) {
+    if (this.page.theme.medium === 2 || this.page.ink?.lamps) {
       const U = this.page.u,
         s = Math.sin(v.yaw),
         c = Math.cos(v.yaw)
@@ -859,7 +1118,9 @@ export class Session {
       U.uBeamD.value.set(s, c, 48, 1.7)
     }
     this.ghost?.place(this.time, v, this.cam)
-    this.page.draw(this.cam, this.time, real * (this.phase === 'rewind' ? 0 : this.scale))
+    this._punched()
+    this.page.draw(this.cam, this.time, this.me ? null : real * (this.phase === 'rewind' ? 0 : this.scale)) // colour soaks in once a frame, however many look
+    this.weather?.light(this.gl, this.cam)
     this.gl.clearDepth()
     this.ghost?.render(this.gl, this.cam, false)
     if (!this.flip) {
@@ -875,33 +1136,70 @@ export class Session {
       this.goldBeat = false
       this.ring.render(this.gl, this.cam)
     }
-    this.hero.render(this.gl, this.cam)
+    this._cars()
+    this.tools.render(this.gl, this.cam, this.me)
     this.puffs.u.uView.value.copy(this.hero.u.uView.value)
     this.gl.render(this.over, this.cam)
+    this.gl.getContext().flush() // some drivers hand a picture on before the last things in it are drawn: now and then the car had no paint
     this.ghost?.render(this.gl, this.cam, true)
   }
+  /** The finished cars, on top of the page. */
+  _cars() {
+    this.hero.render(this.gl, this.cam)
+  }
   // ---- cameras that are not the chase
-  /** Down the empty road toward the grid, over the rivals' roofs, and round behind the car while the sheet draws itself. */
+  /** The page from above, while the lines run out over it. Then the town folds up, and the reader dives down between the rising houses to a place behind the car. */
   _introCam(aspect) {
     const k = clamp(this.phaseT / 3.6),
-      e = smooth(0, 1, k),
+      dive = smooth(0.2, 0.9, k),
+      fall = dive * dive * (1.6 - 0.6 * dive), // the last metres go fastest
       c = this.car,
       C = this.cam,
-      tall = clamp(1.15 - aspect, 0, 0.75)
+      tall = clamp(1.15 - aspect, 0, 0.75),
+      s = Math.sin(c.yaw),
+      o = Math.cos(c.yaw)
     this.chase.snap(c)
     this.chase.step({ ...this.v[0], speed: 0, fwd: 0, slide: 0, grounded: true, ay: 0 }, 1 / 60, aspect, {})
     _a.copy(C.position)
     _q.copy(C.quaternion)
-    const f = C.fov
-    const p = this.road.at(c.s + lerp(44, -5.5, e), lerp(3.2, c.d, e) + Math.sin(k * 3.14) * 1.4, {})
-    C.position.set(p.x, p.y + lerp(6.4, 2.6, e) + Math.sin(k * 3.14) * 1.2, p.z)
-    C.up.set(0, 1, 0)
-    const l = lerp(0.7, 1.0, e)
-    C.lookAt(c.x + Math.sin(c.yaw) * lerp(6, 3, e), c.y + l, c.z + Math.cos(c.yaw) * lerp(6, 3, e))
-    const w = smooth(0.8, 1, k)
+    const f = C.fov,
+      up = lerp(50 + tall * 26, 2.4, fall),
+      back = lerp(12, 7, dive) + Math.sin(dive * Math.PI) * 9,
+      side = Math.sin(dive * Math.PI) * 5,
+      ahead = lerp(9, 14, dive)
+    C.position.set(c.x - s * back + o * side, c.y + up, c.z - o * back - s * side)
+    C.up.set(s * (1 - dive), dive, o * (1 - dive)).normalize()
+    C.lookAt(c.x + s * ahead, c.y + lerp(0, 1.2, dive), c.z + o * ahead)
+    const w = smooth(0.78, 1, k)
     C.position.lerp(_a, w)
     C.quaternion.slerp(_q, w)
-    C.fov = lerp(46 + tall * 20, f, smooth(0.5, 1, k))
+    C.fov = lerp(50 + tall * 18, f, smooth(0.5, 1, k))
+    C.up.set(0, 1, 0)
+    C.updateProjectionMatrix()
+    C.updateMatrixWorld()
+  }
+  /** The sheet is put away: the lines run back to the car, everything they pass folds flat again, and the reader rises off the page. k: 0 to 1. */
+  putAway(k, aspect) {
+    const C = this.cam,
+      R = this.page.u.uReveal.value,
+      from = (this.away ||= { p: C.position.clone(), q: C.quaternion.clone(), fov: C.fov, reach: Math.min(R.z, 420) }),
+      c = this.v[0],
+      s = Math.sin(c.yaw),
+      o = Math.cos(c.yaw),
+      tall = clamp(1.15 - aspect, 0, 0.75),
+      e = smooth(0, 1, k)
+    R.set(c.x, c.z, from.reach * (1 - k) ** 1.8, R.w)
+    C.position.set(c.x - s * 12, c.y + 50 + tall * 26, c.z - o * 12)
+    C.up.set(s, 0, o)
+    C.lookAt(c.x + s * 9, c.y, c.z + o * 9)
+    C.up.set(0, 1, 0)
+    C.position.lerpVectors(from.p, _a.copy(C.position), e)
+    const swing = Math.sin(e * Math.PI) * 14 // back a little on the way up, or the car drops out of the picture
+    C.position.x -= s * swing
+    C.position.z -= o * swing
+    C.quaternion.slerpQuaternions(from.q, _q.copy(C.quaternion), e)
+    C.fov = lerp(from.fov, 50 + tall * 18, e)
+    C.aspect = aspect
     C.updateProjectionMatrix()
     C.updateMatrixWorld()
   }
@@ -952,18 +1250,29 @@ export class Session {
     this.hero.doors = lerp(this.hero.doors || 0, o.doors, damp(6, real))
     this.page.u.uReveal.value.z = 1e6
     const r = o.dist + tall * 5.2,
-      y = 0.42 + Math.sin(o.pitch) * r
-    C.position.set(c.x + Math.sin(o.yaw) * Math.cos(o.pitch) * r, y, c.z + Math.cos(o.yaw) * Math.cos(o.pitch) * r)
+      near = o.at ? smooth(7, 3.2, r) : 0 // the closer, the more the eye is on one place of the bodywork: orbit.at, in the car's own frame
+    _v.set(c.x, 0.5, c.z)
+    if (near) _v.lerp(_a.copy(o.at).add(_v.clone().setY(0)), near)
+    C.position.set(
+      _v.x + Math.sin(o.yaw) * Math.cos(o.pitch) * r,
+      _v.y - 0.08 * (1 - near) + Math.sin(o.pitch) * r,
+      _v.z + Math.cos(o.yaw) * Math.cos(o.pitch) * r
+    )
+    C.position.y = Math.max(0.12, C.position.y)
     C.up.set(0, 1, 0)
     C.fov = 36
     C.aspect = aspect
     if (this.shift) C.setViewOffset(1000 * aspect, 1000, this.shift[0] * 1000 * aspect, this.shift[1] * 1000, 1000 * aspect, 1000)
     else C.clearViewOffset()
-    C.lookAt(c.x, 0.5, c.z)
+    C.lookAt(_v)
     C.updateProjectionMatrix()
     C.updateMatrixWorld()
     this._view(1)
-    this.v[0].wheelA = 0.36
+    // orbit.roll: 1 when a car has just been brought, 0 when it stands
+    o.roll = Math.max(0, (o.roll || 0) - real * 1.1)
+    this.v[0].z -= 9 * o.roll ** 3
+    this.v[0].fwd = 30 * o.roll ** 2
+    this.v[0].wheelA = 0.36 * (1 - o.roll)
     this.page.fu.uSpeed.value.z = 0
   }
   // ---- getting unstuck, and UNDO
@@ -1029,20 +1338,45 @@ export class Session {
     this.snaps[i] = {
       t: this.time,
       safe,
+      prog: this.cars.map((c) => c.prog),
+      fin: this.cars.map((c) => c.fin),
+      done: this.finished.length,
+      ...this._mine()
+    }
+    this.hk++
+    this.hn = Math.min(HIST, this.hn + 1)
+  }
+  /** What UNDO gives back to whoever drives, besides the car. */
+  _mine() {
+    return {
       score: this.score.save(),
       lap: this.lap,
       lapT: this.lapT,
       raceT: this.raceT,
       left: this.clockLeft,
-      prog: this.cars.map((c) => c.prog),
-      fin: this.cars.map((c) => c.fin),
-      done: this.finished.length,
       times: this.times.length,
       best: this.bestLap,
       home: this.home
     }
-    this.hk++
-    this.hn = Math.min(HIST, this.hn + 1)
+  }
+  /** Here it is back. s: what _mine() said at time t. lost: there was no safe place to go back to, so stand where it was safe last. */
+  _restore(s, t, lost) {
+    this.score.load(s.score)
+    this.lap = s.lap
+    this.lapT = s.lapT
+    this.raceT = s.raceT
+    this.clockLeft = s.left
+    this.times.length = s.times
+    this.bestLap = s.best
+    this.home = s.home
+    this._stand(lost ? this.home : null)
+    this.hero.stains?.rewind(t)
+    while (this.punches.length && this.punches[this.punches.length - 1].t > t) this.punches.pop()
+    for (let i = this.floods.length; i--; ) if (this.floods[i].t > t) this.floods.splice(i, 1) // (one list for both who drive: shortened, never replaced)
+    while (this.path.length && this.path[this.path.length - 1][3] > t) this.path.pop()
+    this.airT = 0
+    this.wetT = 0
+    this.chase.snap(this.car)
   }
   undo() {
     if (this.phase !== 'race' || this.undos <= 0 || this.hn < 20 || this.done || this.mode === 'show') return false
@@ -1086,6 +1420,10 @@ export class Session {
     this.solids.rewind(t)
     this.crowd.rewind(t)
     this.movers.rewind(t)
+    this.ramps.rewind(t)
+    this.weather?.rewind(t)
+    this.narrator?.rewind(t)
+    this.tools.rewind(t)
     this.flocks.rewind(t)
     if (k >= 1) {
       const s = this.snaps[i1]
@@ -1097,25 +1435,23 @@ export class Session {
         c.save(this.now[j])
         c.save(this.prev[j])
       })
-      this.score.load(s.score)
-      this.lap = s.lap
-      this.lapT = s.lapT
-      this.raceT = s.raceT
-      this.clockLeft = s.left
       this.finished.length = s.done
-      this.times.length = s.times
-      this.bestLap = s.best
-      this.home = s.home
-      this._stand(R.lost ? this.home : null)
+      this._restore(s, t, R.lost)
       this.marks.rewind(t)
-      while (this.path.length && this.path[this.path.length - 1][3] > t) this.path.pop()
+      this.words.rewind(t)
       this.phase = 'race'
       this.acc = 0
-      this.airT = 0
-      this.wetT = 0
-      this.chase.snap(this.car)
       this.emit('undone')
     }
+  }
+  /** Whose lines are drawn on the finished page: [path, colour] each. */
+  _lines(line) {
+    return [[this.path, line]]
+  }
+  /** The cars step aside, for a picture of nothing but the page. */
+  _aside(yes) {
+    this.hero.show(!yes)
+    this.rivals?.show(!yes)
   }
   /** The page from above, coloured as far as you got, with your line on it. Returns a 2D canvas w x h. line: colour of your line. */
   picture(w, h, { line = '#26315e', road = true } = {}) {
@@ -1137,29 +1473,21 @@ export class Session {
     cam.lookAt(cx, 0, cz)
     cam.updateProjectionMatrix()
     cam.updateMatrixWorld()
-    const keep = [
-        U.uFog.value.clone(),
-        U.uReveal.value.z,
-        U.uLean.value.clone(),
-        P.fu.uSpeed.value.z,
-        P.fu.uMix.value.w,
-        gl.getPixelRatio()
-      ],
+    const keep = [U.uFog.value.clone(), U.uReveal.value.z, P.fu.uSpeed.value.z, P.fu.uMix.value.w, gl.getPixelRatio()],
       sz = gl.getSize(new THREE.Vector2()),
-      rs = [P.rt.width, P.rt.height]
+      rs = [P.rt.width, P.rt.height, P.fu.uOut.value.x, P.fu.uOut.value.y]
     U.uFog.value.set(1e6, 1e7, 0, 0)
     U.uReveal.value.z = 1e6
-    U.uLean.value.set(0, 0, 0)
     U.uEye.value.w = 0
     P.fu.uSpeed.value.z = 0
     P.fu.uMix.value.w = 0
     P.wide = true
-    this.hero.show(false)
-    this.rivals?.show(false)
+    this._aside(true)
     gl.setPixelRatio(1)
     gl.setSize(w, h, false)
     P.setSize(w, h, w, h)
     P.draw(cam, this.time, 0)
+    this.weather?.light(gl, cam)
     const out = document.createElement('canvas')
     out.width = w
     out.height = h
@@ -1168,14 +1496,13 @@ export class Session {
     P.wide = false
     U.uFog.value.copy(keep[0])
     U.uReveal.value.z = keep[1]
-    U.uLean.value.copy(keep[2])
-    P.fu.uSpeed.value.z = keep[3]
-    P.fu.uMix.value.w = keep[4]
-    this.hero.show(true)
-    this.rivals?.show(true)
-    gl.setPixelRatio(keep[5])
+    P.fu.uSpeed.value.z = keep[2]
+    P.fu.uMix.value.w = keep[3]
+    this._aside(false)
+    gl.setPixelRatio(keep[4])
     gl.setSize(sz.x, sz.y, false)
-    P.setSize(rs[0], rs[1], sz.x * keep[5], sz.y * keep[5])
+    P.setSize(...rs)
+    this.draw(0) // a canvas that has changed its size is empty, and this may be the last thing that happens before it is shown
     const pt = (px, pz) => {
         _v.set(px, 0, pz).project(cam)
         return [(_v.x * 0.5 + 0.5) * w, (0.5 - _v.y * 0.5) * h]
@@ -1183,23 +1510,24 @@ export class Session {
       k = w / 1000
     x.lineCap = x.lineJoin = 'round'
     if (road && line) {
-      for (const pass of [0, 1])
-        for (let i = 1; i < this.path.length; i++) {
-          const p = this.path[i - 1],
-            q = this.path[i]
-          if (Math.hypot(p[0] - q[0], p[1] - q[1]) > 14) continue
-          const [ax, ay] = pt(p[0], p[1]),
-            [bx, by] = pt(q[0], q[1]),
-            s = q[2]
-          if (pass && s < 0.1) continue
-          x.strokeStyle = line
-          x.globalAlpha = pass ? 0.55 : 0.8
-          x.lineWidth = k * (pass ? 2 + s * 9 : 1.6)
-          x.beginPath()
-          x.moveTo(ax, ay)
-          x.lineTo(bx, by)
-          x.stroke()
-        }
+      for (const [path, colour] of this._lines(line))
+        for (const pass of [0, 1])
+          for (let i = 1; i < path.length; i++) {
+            const p = path[i - 1],
+              q = path[i]
+            if (Math.hypot(p[0] - q[0], p[1] - q[1]) > 14) continue
+            const [ax, ay] = pt(p[0], p[1]),
+              [bx, by] = pt(q[0], q[1]),
+              s = q[2]
+            if (pass && s < 0.1) continue
+            x.strokeStyle = colour
+            x.globalAlpha = pass ? 0.55 : 0.8
+            x.lineWidth = k * (pass ? 2 + s * 9 : 1.6)
+            x.beginPath()
+            x.moveTo(ax, ay)
+            x.lineTo(bx, by)
+            x.stroke()
+          }
       x.globalAlpha = 1
     }
     out.project = pt
@@ -1210,6 +1538,9 @@ export class Session {
     this.ghost?.dispose()
     this.ring.dispose()
     this.splint.dispose()
+    this.ramps.dispose()
+    this.weather?.dispose()
+    this.tools.dispose()
     this.flocks.dispose()
     this.crowd.dispose()
     this.rivals?.dispose()
@@ -1220,6 +1551,9 @@ export class Session {
   }
 }
 const _v = new THREE.Vector3(),
+  _g = {},
+  _spot = {},
+  _p = new THREE.Vector3(),
   _a = new THREE.Vector3(),
   _q = new THREE.Quaternion(),
   wrapD = (d, L) => (d > L / 2 ? d - L : d < -L / 2 ? d + L : d)

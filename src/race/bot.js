@@ -12,6 +12,7 @@ export class Bot {
     this.t = seed * 7.3
     this.stuck = 0
     this.back = 0
+    this.tries = 0 // how often it has had to back out of something without getting away from there: more than once, and somebody lifts it back onto the road
     this.a = {}
     this.want = 20
     this.rest = 0
@@ -21,8 +22,9 @@ export class Bot {
   /** Fastest sensible speed looking ahead from s. */
   limit(s, v) {
     const R = this.road,
-      A = lerp(13, 19, this.skill),
-      B = lerp(11, 17, this.skill),
+      hold = this.car.g.hold ?? 1, // slower in the rain, and slower still on snow
+      A = lerp(13, 19, this.skill) * hold,
+      B = lerp(11, 17, this.skill) * hold,
       n = Math.ceil((v * v) / (2 * B) / R.ds) + 12,
       i0 = Math.floor(s / R.ds)
     let lim = 90
@@ -50,6 +52,14 @@ export class Bot {
       need = (v * v * 2 * Math.sin(clamp(err, -1.5, 1.5))) / look,
       lim = (this.want = this.limit(c.s, v)),
       over = v - lim
+    if (c.wings) {
+      // up in the air there is little to do: point where the road goes
+      o.steer += (clamp(err * 1.8, -1, 1) - o.steer) * damp(10, dt)
+      o.throttle = 1
+      o.brake = 0
+      o.hand = false
+      return o
+    }
     let steer
     this.rest -= dt
     o.throttle = over < -0.4 ? 1 : over < 0.8 ? 0.5 : over < 1.5 ? 0.22 : 0
@@ -58,18 +68,21 @@ export class Bot {
       corner = Math.abs(near),
       side = Math.sign(near)
     if (c.slide) {
-      // in a slide: choose an angle that suits the bend, and balance it with small hands and the right foot
+      // in a slide: choose an angle that suits the bend, and balance it with small hands and the right foot. (Beside the road there is nothing to show off: straighten up, a car that grips turns back sooner)
       const D = Math.sign(c.beta) || side,
         bend = need * D,
-        aim = bend < 4 ? 0 : clamp(0.14 + bend * lerp(0.024, 0.04, this.loose), 0.14, lerp(0.35, 0.74, this.loose)),
+        aim =
+          bend < 4 || c.c.edge > 1.5
+            ? 0
+            : clamp(0.14 + bend * lerp(0.024, 0.04, this.loose), 0.14, lerp(Math.min(0.35, c.T.aim), c.T.aim, this.loose)),
         e = aim - c.beta * D,
         turn = (c.yr - need / Math.max(6, v)) * D
-      steer = clamp((aim > 0 ? lerp(0.42, 0.56, this.loose) : 0) + e * 1.9 - turn * 0.22, -1, 1) * D
+      steer = clamp((aim > 0 ? lerp(0.42, 0.56, this.loose) : 0) + e * 1.9 - turn * 0.32, -1, 1) * D
       o.throttle = Math.max(over < 4 ? this.loose * 0.6 : 0, Math.min(o.throttle, clamp(0.85 + e * 1.4, 0.25, 1)))
       o.brake *= 0.6
       this.rest = lerp(1.6, 0.2, this.loose)
     } else {
-      steer = clamp(need / 21 + c.T.minR * clamp(1 - v / 12) * Math.sin(err) * 0.35, -0.95, 0.95)
+      steer = clamp(need / (21 * (c.g.hold ?? 1)) + c.T.minR * clamp(1 - v / 12) * Math.sin(err) * 0.35, -0.95, 0.95)
       if (this.loose < 0.3 && Math.abs(c.beta) > 0.1) o.throttle *= 0.6
     }
     // the loose ones throw the car the wrong way just before a tight bend, so that it swings in by its own weight
@@ -98,9 +111,11 @@ export class Bot {
       c.slide && Math.abs(c.beta) > 0.3
         ? 0
         : !c.slide &&
+            c.air >= 0 && // not while it is still finding its feet after a jump
             this.rest < 0 &&
             this.loose > 0.15 &&
             v > 11 &&
+            v < 34 && // a slide from more than 120 km/h needs more room than there is
             corner > lerp(0.05, 0.014, this.loose) &&
             v * v * corner > 8 &&
             Math.sign(o.steer) === side &&
@@ -116,9 +131,11 @@ export class Bot {
       o.hand = false
     } else {
       this.stuck = v < 2.2 ? this.stuck + dt : 0
+      if (v > 12) this.tries = 0
       if (this.stuck > 1.4) {
         this.back = 1.1
         this.stuck = 0
+        if (c.throttle > 0.3) this.tries++ // (not while it waits for the start)
       }
     }
     return o

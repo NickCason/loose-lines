@@ -362,7 +362,6 @@ export const SKY = /* glsl */ `
 /** The last step: filling, a little out of place; outlines over it, in their own crayons; both of them on real, bumpy, flecked, cheap paper. */
 export const PAGE = /* glsl */ `
 #if MEDIUM == 3
-uniform vec3 uAcc[8];
 int at(vec2 q) {
   return int(texelFetch(uSheet, clamp(ivec2(q * uRes), ivec2(0), ivec2(uRes) - 1), 0).a * 255. + .5);
 }
@@ -443,6 +442,7 @@ void main() {
     float kf = smoothstep(uFade * 1.3 - .3, uFade * 1.3, nA.r * .6 + nB.r * .4);
     o.rgb = mix(paper, o.rgb, kf);
   }
+  o.rgb = impact(o.rgb, v);
 }
 #else
 `

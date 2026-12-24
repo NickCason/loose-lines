@@ -43,7 +43,11 @@ export default {
     ['BLUNT BY FRIDAY', [0.03, 0.52, 2.4], [1.35, 2.6]]
   ],
   // a fan in front of the engine; a propeller on the driver's school cap
-  move: 'if (b == 7) p = rz(p, uPiv[7], t * 23.); else if (b == 8) { p -= uPiv[8]; p = ry(p, t * 14.); p += uPiv[8]; }',
+  // the fan behind the grille, and the propeller on top
+  move(S, piv, t) {
+    S.z(7, piv[7], t * 23)
+    S.y(8, piv[8], t * 14)
+  },
   draw(g, R) {
     const d = R.dark,
       pen = { wob: 0.6, over: 0.03, dbl: 0 },

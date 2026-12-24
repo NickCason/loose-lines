@@ -1,15 +1,27 @@
-"""Portraits of the car on a sheet of drawing paper. Builds the car with car.py, sets it down on paper, draws construction lines and
-dimensions round it with a pencil that wobbles (real strokes in the scene, so they pass under the car and go out of focus), lights it like
-a product and renders it with Cycles. Needs Blender's Python (pip install bpy).
-  python studio.py hero|front|side|haunch|cabin|sheet [--w 2400] [--spp 220] [--dev OPTIX|CUDA|CPU] [--mesh car.npz] [--seed 0] [--view front34]
-  python studio.py pack car.npz        build the car once, far denser than the game needs, and keep it, so that another machine only has to render
-The paper itself is added afterwards: Cycles gives the car, its shadow and the strokes with transparency, numpy lays them on the sheet.
+"""Portraits of a car on a sheet of drawing paper. Builds the car, sets it down on paper, draws construction lines and dimensions round it with
+a pencil that wobbles (real strokes in the scene, so they pass under the car and go out of focus), lights it like a product and renders it with
+Cycles. The paper itself is added afterwards: Cycles gives the car, its shadow and the strokes with transparency, numpy lays them on the sheet.
+  python studio.py ray hero|front|side|...|sheet [--w 2400] [--spp 220] [--dev OPTIX|CUDA|CPU] [--mesh ray.npz] [--seed 0] [--view front34]
+  python studio.py ray pack ray.npz    build the car once, far denser than the game needs, and keep it, so that another machine only has to render
+Needs Blender's Python (pip install bpy).
+
+What is special about a portrait is in the car's own file, in a dict called PAGE:
+  shots    name: (eye, target, width of view, aperture, focus, what is drawn on the ground, what in the plane through the middle, doors in degrees)
+           on the ground: axes, plan, flow, wheels, base, width; in the plane: heights, hubs, numbers, overall, and every name in `lines`
+  six      the same for the six plain views of `sheet`: (eye, target, width of view)
+  size     nose, tail, width, height: the dimensions that are written down
+  plan     a function: the outline from above and which way is outwards; flow: a function: lines (x, z) on the ground
+  lines    name: polylines (z, y) in the plane through the middle; notes: (text, (z, y), height)
+  stamp    name: where NOT TO SCALE goes: across, up, size; gap: how far from the car its width is written
+  colours  of paint, paint2, rim; lacquer: materials that are painted on this car, not metal; glow: the shape of the tail lamps, see glow()
+  low      watts of a long low box beside the camera; lamps: small lights inside, (place, aimed at, metres across, watts)
 """
 
-import os, sys, math, time
+import math, os, sys, time
+import bpy
 import numpy as np
-import car
-from car import A, unit, lerp, bspl, arclen, resample, arg, SLASH, WF, WR
+from mathutils import Vector
+from shop import A, COL, HERE, T0, arclen, arg, bspl, load, look, resample, scene, swing, true_normals, unit
 
 RNG = np.random.default_rng(7)
 
@@ -91,103 +103,94 @@ def dimension(a, b, text, right, up, h=0.13, side=1, shift=0.0):
 
 
 # ------------------------------------------------------------------ what is drawn on the sheet, by the side one looks from
-def on_ground(eye):
-    """which way is right and which way is 'up the page' for someone standing at `eye`"""
-    f = unit(A([[-eye[0], 0, -eye[2]]]))[0]
-    r = np.cross(f, A([0, 1.0, 0]))
-    k = int(abs(r[2]) > abs(r[0])) * 2
-    right = np.zeros(3)
-    right[k] = np.sign(r[k])
-    return right, np.cross(A([0, 1.0, 0]), right)
-
-
-def ground_lines(eye, what):
+def ground_lines(car, eye, what):
+    """what is drawn on the paper under the car: axes, its outline from above, the wheels, wheelbase and width"""
     y = 0.0015
     blue, dark = [], []
     g = lambda *p: [(x, y, z) for x, z in p]
-    sx = np.sign(eye[0]) or 1
-    sz = np.sign(eye[2]) or 1
-    c = car.on(np.linspace(0, car._s[-1], 160), car._T)
-    d = car.on(np.linspace(0, car._s[-1], 160), car._D)
+    sx, sz = np.sign(eye[0]) or 1, np.sign(eye[2]) or 1
+    size, hubs = car.page['size'], (car.front, car.rear)
+    half = size['width'] / 2
     if 'axes' in what:
-        for a in np.arange(-4.6, 4.6, 0.62):
-            blue += stroke(g((0, a), (0, a + 0.44)), 0.004, wobble=0.002, over=0.01) + stroke(
-                g((0, a + 0.51), (0, a + 0.55)), 0.004, wobble=0.001, over=0.002
-            )  # centre line, dash and dot
-        for z in (WF['z'], WR['z']):
-            blue += stroke(g((-2.1, z), (2.1, z)), 0.004, twice=True)
-        for x in (0.865, -0.865):
-            blue += stroke(g((x, -3.5), (x, 3.6)), 0.003)
+        for a in np.arange(-4.6, 4.6, 0.62):  # centre line, dash and dot
+            blue += stroke(g((0, a), (0, a + 0.44)), 0.004, wobble=0.002, over=0.01)
+            blue += stroke(g((0, a + 0.51), (0, a + 0.55)), 0.004, wobble=0.001, over=0.002)
+        for W in hubs:
+            blue += stroke(g((-2.1, W['z']), (2.1, W['z'])), 0.004, twice=True)
+        track = (car.front['x'] + car.rear['x']) / 2
+        for x in (track, -track):
+            blue += stroke(g((x, size['tail'] - 1.25), (x, size['nose'] + 1.25)), 0.003)
     if 'plan' in what:
+        c, d = car.page['plan']()
         for o in (0.13, 0.145):
             p = c + d * o
             p[:, 1] = y
-            loop = np.r_[p, p[::-1] * A([-1, 1, 1])]
-            dark += stroke(loop, 0.0042, wobble=0.007, over=0.12)
+            dark += stroke(np.r_[p, p[::-1] * A([-1, 1, 1])], 0.0042, wobble=0.007, over=0.12)
+    if 'flow' in what:
+        for line in car.page['flow']():
+            blue += stroke([(x, y, z) for x, z in line], 0.0038, wobble=0.006, over=0.15)
     if 'wheels' in what:
-        for W in (WF, WR):
+        for W in hubs:
             t = np.linspace(-0.3, 2 * np.pi + 0.25, 60)
-            blue += stroke([(sx * 1.62 + 0.34 * math.cos(a), y, W['z'] + 0.34 * math.sin(a)) for a in t], 0.0032, wobble=0.003)
-    right, up = on_ground(eye)
-    rx = A([0, 0, -sx])
-    ux = A([-sx, 0, 0])
-    rz = A([sz, 0, 0])
-    uz = A([0, 0, -sz])
+            c, k = sx * (half + 0.55), W['r']
+            blue += stroke([(c + k * math.cos(a), y, W['z'] + k * math.sin(a)) for a in t], 0.0032, wobble=0.003)
+    rx, ux = A([0, 0, -sx]), A([-sx, 0, 0])
+    rz, uz = A([sz, 0, 0]), A([0, 0, -sz])
     if 'base' in what:
-        dark += dimension((sx * 1.60, y, WF['z']), (sx * 1.60, y, WR['z']), '2640', rx, ux, 0.17, -1)
-        [dark.extend(stroke(g((sx * 1.12, z), (sx * 1.72, z)), 0.003, over=0.02)) for z in (WF['z'], WR['z'])]
+        x = sx * (half + 0.53)
+        base = '%.0f' % (1000 * (car.front['z'] - car.rear['z']))
+        dark += dimension((x, y, car.front['z']), (x, y, car.rear['z']), base, rx, ux, 0.17, -1)
+        for W in hubs:
+            dark += stroke(g((sx * (half + 0.05), W['z']), (sx * (half + 0.65), W['z'])), 0.003, over=0.02)
     if 'width' in what:
-        z = sz * 2.95
-        dark += dimension((-1.068, y, z), (1.068, y, z), '2136', rz, uz, 0.17, -1, -0.50)
-        [dark.extend(stroke(g((x, sz * 2.35), (x, sz * 3.07)), 0.003, over=0.02)) for x in (-1.068, 1.068)]
+        end = size['nose'] if sz > 0 else size['tail']
+        z = end + sz * car.page.get('gap', 0.6)
+        dark += dimension((-half, y, z), (half, y, z), '%.0f' % (1000 * size['width']), rz, uz, 0.17, -1, -0.50)
+        for x in (-half, half):
+            dark += stroke(g((x, end), (x, z + sz * 0.12)), 0.003, over=0.02)
     return blue, dark
 
 
-def side_lines(eye, what):
+def side_lines(car, eye, what):
     """lines in the plane through the middle of the car: they come out of its silhouette"""
     sx = np.sign(eye[0]) or 1
     n = A([sx, 0, 0])
     r, u = A([0, 0, -sx]), A([0, 1.0, 0])
-    p = lambda *q: [(0, y, z) for z, y in q]
-    s = lambda *q, **k: stroke(p(*q), k.pop('w', 0.0045), n, **k)
+    s = lambda *q, **k: stroke([(0, y, z) for z, y in q], k.pop('w', 0.0045), n, **k)
     blue, dark = [], []
+    size = car.page['size']
+    nose, tail, top = size['nose'], size['tail'], size['height']
     if 'heights' in what:
-        blue += s((3.0, 1.161), (-3.1, 1.161), twice=True) + s((3.1, 0.002), (-3.2, 0.002), twice=True)
+        blue += s((nose + 0.65, top), (tail - 0.85, top), twice=True) + s((nose + 0.75, 0.002), (tail - 0.95, 0.002), twice=True)
     if 'hubs' in what:
-        for W in (WF, WR):
-            blue += s((W['z'], -0.10), (W['z'], 1.62), twice=True)
-    if 'slash' in what:  # the one angle: flare, gills, door, scoop
-        for z0 in (0.930, 0.640, -0.265, -0.475):
-            blue += s((SLASH(-0.06, z0), -0.06), (SLASH(1.50, z0), 1.50), w=0.0050)
-    if 'wedge' in what:
-        blue += s((2.75, 0.47), (-0.20, 1.33), w=0.005) + s((0.35, 1.33), (-3.0, 0.70), w=0.005)
-    if 'numbers' in what:  # height at the tail, wheelbase over the roof, the angle where the slashes end
-        dark += s((-2.98, 0.004), (-2.98, 1.161), wobble=0.003, over=0.06)
-        [dark.extend(tick((0, y, -2.98), unit(A([[0, 1.0, 1.0]]))[0], n)) for y in (0.004, 1.161)]
-        dark += write('1161', (0, 0.56, -3.28), r, u, 0.125)
-        dark += dimension((0, 1.56, WF['z']), (0, 1.56, WR['z']), '2640', r, u, 0.125)
-        dark += write('27.7°', (0, 1.36, 0.86), r, u, 0.105)
+        for W in (car.front, car.rear):
+            blue += s((W['z'], -0.10), (W['z'], top + 0.46), twice=True)
+    for line in [l for k, lines in car.page['lines'].items() if k in what for l in lines]:
+        blue += s(*line, w=0.005)
+    if 'numbers' in what:  # height at the tail, wheelbase over the roof, notes
+        z = tail - 0.725
+        dark += s((z, 0.004), (z, top), wobble=0.003, over=0.06)
+        for y in (0.004, top):
+            dark += tick((0, y, z), unit(A([[0, 1.0, 1.0]]))[0], n)
+        dark += write('%.0f' % (1000 * top), (0, top / 2 - 0.02, z - 0.30), r, u, 0.125)
+        base = '%.0f' % (1000 * (car.front['z'] - car.rear['z']))
+        dark += dimension((0, top + 0.40, car.front['z']), (0, top + 0.40, car.rear['z']), base, r, u, 0.125)
+        for text, (z, y), h in car.page['notes']:
+            dark += write(text, (0, y, z), r, u, h)
     if 'overall' in what:  # standing on the ground nearer to the eye, drawn so that it lines up with the car behind it
         X = 4.4 * sx
         k = (abs(eye[0]) - 4.4) / abs(eye[0])
-        m = lambda z: eye[2] + (z - eye[2]) * k
-        a, b = (X, 0.235, m(2.351)), (X, 0.235, m(-2.255))
-        dark += dimension(a, b, '4606', r, u, 0.085, -1)
-        [dark.extend(stroke([(X, 0.17, q[2]), (X, 0.34, q[2])], 0.003, n, 0.001, 0.01)) for q in (a, b)]
+        a, b = ((X, 0.235, eye[2] + (z - eye[2]) * k) for z in (nose, tail))
+        dark += dimension(a, b, '%.0f' % (1000 * (nose - tail)), r, u, 0.085, -1)
+        for q in (a, b):
+            dark += stroke([(X, 0.17, q[2]), (X, 0.34, q[2])], 0.003, n, 0.001, 0.01)
     return blue, dark
 
 
-# ------------------------------------------------------------------ the pictures: eye, target, width of view, aperture, focus, lines, doors
-# fmt: off
-SHOTS = dict(hero=((3.05, .56, -5.35), (-.28, .50, -.55), 45, 1.4, (.85, .62, -2.0), ('axes', 'plan', 'width', 'base', 'wheels'), ('slash', 'heights'), 0),
-             front=((2.85, .92, 5.15), (-.12, .46, .42), 47, 1.6, (.72, .50, 2.0), ('axes', 'plan', 'base', 'wheels', 'width'), ('hubs', 'heights'), 0),
-             side=((11.5, .98, -.46), (0, .67, -.46), 32, 2.0, (1.0, .5, 0), ('plan',), ('heights', 'hubs', 'slash', 'wedge', 'numbers', 'overall'), 0),
-             haunch=((2.35, 1.22, -3.95), (.58, .66, -1.72), 32, 2.2, (.86, .70, -2.02), ('axes', 'plan', 'width'), ('slash',), 0),
-             cabin=((2.95, 1.34, -2.50), (.47, .80, -.24), 25, 2.2, (.46, .86, -.12), ('axes', 'plan', 'base'), ('heights',), 68))
-STAMP = dict(hero=(-.52, -.87, .019), front=(.60, -.86, .019), side=(.66, -.86, .017))      # where the stamp goes: across, up, size
-SIX = dict(front34=((2.75, .80, 4.75), (.06, .52, .15), 45), chase=((2.4, 1.40, -5.3), (-.12, .56, -.50), 49), side=((11, .95, -.06), (0, .62, -.06), 28), front=((0, .85, 9), (0, .60, 0), 19.5), rear=((0, 1.05, -9), (0, .62, 0), 19.5), top=((0, 12, -.06), (0, 0, -.06), 24.2))
-INKS = dict(blue=(.17, .22, .48), dark=(.045, .040, .055), red=(.50, .075, .045))
-# fmt: on
+# ------------------------------------------------------------------ the pictures
+INKS = dict(blue=(0.17, 0.22, 0.48), dark=(0.045, 0.040, 0.055), red=(0.50, 0.075, 0.045))
+
+
 def stamp(shot, text, u, v, size):
     """lettering on the ground at a place in the picture (u, v from -1 to 1), square to the viewer"""
     p, q = A(shot[0], float), A(shot[1], float)
@@ -207,67 +210,88 @@ def stamp(shot, text, u, v, size):
     )
 
 
-def glow(m):
-    """tail bars lit from inside: hot along the middle of each bar, deep red towards its edges"""
+def heat(mesh):
+    """marks every point of a lamp: 0 on its rim, 1 inside"""
+    V, F = np.empty(len(mesh.vertices) * 3), np.empty(len(mesh.loops), int)
+    mesh.vertices.foreach_get('co', V)
+    mesh.loops.foreach_get('vertex_index', F)
+    same = np.unique(np.round(V.reshape(-1, 3) * 1e4).astype(int), axis=0, return_inverse=True)[1].ravel()
+    f = same[F.reshape(-1, 3)]
+    edges, faces = np.unique(np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0, return_counts=True)
+    inside = np.ones(same.max() + 1)
+    inside[edges[faces == 1]] = 0
+    mesh.attributes.new('heat', 'FLOAT', 'POINT').data.foreach_set('value', inside[same])
+
+
+def glow(m, bars, lean, height):
+    """tail lamps lit from inside: hot along the middle, deep red towards the edges. bars: (x, height) of upright bars, leaning in by `lean` per
+    metre round the given height; None for lamps of any other shape"""
     t = m.node_tree
     t.nodes.clear()
     N, L = lambda k: t.nodes.new('ShaderNode' + k), t.links.new
-    pos, xyz, ax, lean, add, ramp, em, o = [
+    if not bars:  # thin lines of light, hot along their middle
+        at, ramp, em, o = N('Attribute'), N('ValToRGB'), N('Emission'), N('OutputMaterial')
+        at.attribute_name = 'heat'
+        e = ramp.color_ramp.elements
+        e[0].color, e[1].color = (0.30, 0.002, 0.001, 1), (1.7, 0.20, 0.05, 1)
+        e.new(0.45).color = (1.0, 0.018, 0.006, 1)
+        em.inputs[1].default_value = 2.2
+        for a, b in ((at.outputs['Fac'], ramp.inputs[0]), (ramp.outputs[0], em.inputs[0]), (em.outputs[0], o.inputs[0])):
+            L(a, b)
+        return
+    pos, xyz, ax, tilt, add, ramp, em, o = [
         N(k) for k in ('NewGeometry', 'SeparateXYZ', 'Math', 'Math', 'Math', 'ValToRGB', 'Emission', 'OutputMaterial')
     ]
-    ax.operation, lean.operation = (
-        'ABSOLUTE',
-        'MULTIPLY_ADD',
-    )  # across the bars: |x| plus their lean, then 0.40..0.76 m onto the ramp
-    lean.inputs[1].default_value, lean.inputs[2].default_value = 0.17, -0.17 * 0.6105
+    ax.operation, tilt.operation = 'ABSOLUTE', 'MULTIPLY_ADD'  # across the bars: |x| plus their lean, then onto the ramp
+    tilt.inputs[1].default_value, tilt.inputs[2].default_value = lean, -lean * height
+    lo, hi = min(x for x, _ in bars) - 0.07, max(x for x, _ in bars) + 0.048
     scale = N('MapRange')
-    scale.inputs['From Min'].default_value, scale.inputs['From Max'].default_value = 0.40, 0.76
+    scale.inputs['From Min'].default_value, scale.inputs['From Max'].default_value = lo, hi
     L(pos.outputs['Position'], xyz.inputs[0])
     L(xyz.outputs['X'], ax.inputs[0])
-    L(xyz.outputs['Z'], lean.inputs[0])
+    L(xyz.outputs['Z'], tilt.inputs[0])
     L(ax.outputs[0], add.inputs[0])
-    L(lean.outputs[0], add.inputs[1])
+    L(tilt.outputs[0], add.inputs[1])
     L(add.outputs[0], scale.inputs['Value'])
     L(scale.outputs[0], ramp.inputs[0])
     L(ramp.outputs[0], em.inputs[0])
     L(em.outputs[0], o.inputs[0])
     e = ramp.color_ramp.elements
     e[0].color = e[1].color = (0.20, 0, 0, 1)
-    for x, h, _ in car.TAILBARS:
-        c = (x - 0.17 * h / 2 - 0.40) / 0.36
+    for x, h in bars:
         for d, v in (
-            (-0.088, (0.22, 0, 0, 1)),
-            (-0.03, (1.0, 0.012, 0.004, 1)),
+            (-0.032, (0.22, 0, 0, 1)),
+            (-0.011, (1.0, 0.012, 0.004, 1)),
             (0, (1.6, 0.07, 0.02, 1)),
-            (0.03, (1.0, 0.012, 0.004, 1)),
-            (0.088, (0.22, 0, 0, 1)),
+            (0.011, (1.0, 0.012, 0.004, 1)),
+            (0.032, (0.22, 0, 0, 1)),
         ):
-            e.new(c + d).color = v
+            e.new((x - lean * h / 2 + d - lo) / (hi - lo)).color = v
     em.inputs[1].default_value = 1.8
 
 
-def studio(parts, w, h, spp, dev, eye=(3, 1, 5), fill=False):
+def studio(car, parts, w, h, spp, dev, eye=(3, 1, 5), fill=False):
     """scene, materials, paper light: softboxes above and beside, a white sheet below that lights the car from underneath"""
     parts = [(n, 'cloth' if n == 'driver' and k == 'paint2' else k, m) for n, k, m in parts]  # his gloves are not lacquered
-    car.COL['cloth'] = ((0.72, 0.68, 0.60), 0.85, 0, 0)
-    bpy, s = car.scene(parts)
-    from mathutils import Vector
-
-    car.look(bpy, s, 'colour')
+    COL['cloth'] = ((0.72, 0.68, 0.60), 0.85, 0, 0)
+    s = scene(parts)
+    look(s, 'colour')
     C = bpy.data
     for ob in list(C.objects):
         if ob.type == 'LIGHT' or ob.name == 'ground':
             C.objects.remove(ob)
+    for k, c in car.page['colours'].items():
+        C.materials[k].node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (*c, 1)
+    for k in car.page.get('lacquer', ()):
+        b = C.materials[k].node_tree.nodes['Principled BSDF'].inputs
+        b['Metallic'].default_value, b['Roughness'].default_value, b['Coat Weight'].default_value = 0, 0.35, 1
     b = C.materials['paint'].node_tree.nodes['Principled BSDF'].inputs
-    b['Base Color'].default_value = (0.46, 0.008, 0.004, 1)
     b['Roughness'].default_value = 0.40
     b['Coat Weight'].default_value = 1
     b['Coat Roughness'].default_value = 0.012
     b['Coat IOR'].default_value = 1.6
-    b = C.materials['paint2'].node_tree.nodes['Principled BSDF'].inputs
-    b['Base Color'].default_value = (0.80, 0.74, 0.62, 1)
-    C.materials['rim'].node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.42, 0.28, 0.10, 1)
-    glow(C.materials['lamp_rear'])
+    heat(C.objects['lamp_rear'].data)
+    glow(C.materials['lamp_rear'], *car.page['glow'])
     C.materials['lamp_front!'].node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value = 6
     me = C.meshes.new('paper')
     me.from_pydata([(-30, -30, 0), (30, -30, 0), (30, 30, 0), (-30, 30, 0)], [], [(0, 1, 2, 3)])
@@ -321,12 +345,13 @@ def studio(parts, w, h, spp, dev, eye=(3, 1, 5), fill=False):
         t.links.new(a, c)
     # softboxes: (place, aimed at, width, height, watts, colour): a long strip overhead, a key beside the camera, a thin one across that draws the edge
     kx, kz = np.sign(eye[0]) or 1, np.sign(eye[2]) or 1
+    low = car.page.get('low', 0)  # a long low box beside the camera, for a car whose flanks turn away from the light
     for p, q, a, c, e, k in (
         ((0.25 * kx, 3.6, 0), (0, 0, 0), 0.85, 6.4, 430, (1, 0.985, 0.96)),
         ((3.6 * kx, 2.9, 2.6 * kz), (0.3 * kx, 0.55, 0.5 * kz), 1.7, 2.3, 330, (1, 0.95, 0.88)),
         ((-3.9 * kx, 1.9, -1.2 * kz), (0, 0.7, 0), 0.55, 4.6, 190, (0.90, 0.94, 1)),
         ((-0.9 * kx, 1.15, 5.6 * kz), (0, 0.55, 1.6 * kz), 3.0, 0.5, 120, (1, 0.98, 0.95)),
-    ):
+    ) + ((((4.6 * kx, 0.55, 0.6 * kz), (0, 0.32, 0), 0.7, 6.0, low, (1, 0.97, 0.92)),) if low else ()):
         l = C.lights.new('box', 'AREA')
         l.shape = 'RECTANGLE'
         l.size, l.size_y, l.energy = a, c, e
@@ -336,14 +361,16 @@ def studio(parts, w, h, spp, dev, eye=(3, 1, 5), fill=False):
         ob.location = f(p)
         ob.rotation_euler = (f(q) - f(p)).to_track_quat('-Z', 'Y').to_euler()
         s.collection.objects.link(ob)
-    if fill:  # a little light into the cabin
-        l = C.lights.new('fill', 'AREA')
-        l.size, l.energy = 0.7, 34
-        ob = C.objects.new('fill', l)
+    # small lights inside, which one does not see: (place, aimed at, metres across, watts)
+    cabin = [((2.1, 1.75, -1.9), (0.40, 0.80, -0.10), 0.7, 34)] if fill else []
+    for p, q, size, watts in [*cabin, *car.page.get('lamps', ())]:
+        l = C.lights.new('lamp', 'AREA')
+        l.size, l.energy = size, watts
+        ob = C.objects.new('lamp', l)
         f = lambda v: Vector((v[0], -v[2], v[1]))
-        ob.location = f((2.1, 1.75, -1.9))
-        ob.rotation_euler = (f((0.40, 0.80, -0.10)) - f((2.1, 1.75, -1.9))).to_track_quat('-Z', 'Y').to_euler()
-        ob.visible_glossy = False
+        ob.location = f(p)
+        ob.rotation_euler = (f(q) - f(p)).to_track_quat('-Z', 'Y').to_euler()
+        ob.visible_glossy = ob.visible_camera = False
         s.collection.objects.link(ob)
     s.render.engine = 'CYCLES'
     c = s.cycles
@@ -382,10 +409,10 @@ def studio(parts, w, h, spp, dev, eye=(3, 1, 5), fill=False):
     cam = C.objects.new('cam', C.cameras.new('cam'))
     s.collection.objects.link(cam)
     s.camera = cam
-    return bpy, s, cam
+    return s, cam
 
 
-def pencil(bpy, s, name, strokes):
+def pencil(s, name, strokes):
     """strokes as one mesh; the grain of the paper breaks the line up"""
     V, F, k = [], [], 0
     for v, f in strokes:
@@ -454,10 +481,8 @@ def paper(w, h):
     return np.clip(A([0.972, 0.946, 0.893]) * (1 + soft + 0.009 * g - 0.13 * np.maximum(d - 0.30, 0) ** 1.4)[..., None], 0, 1)
 
 
-def shoot(bpy, s, cam, shot, w, h):
+def shoot(s, cam, shot, w, h):
     """one picture as an array, bottom row first"""
-    from mathutils import Vector
-
     p, q, fov = shot[:3]
     f = lambda a: Vector((a[0], -a[2], a[1]))
     cam.location = f(p)
@@ -487,7 +512,7 @@ def shoot(bpy, s, cam, shot, w, h):
     return c * k + paper(w, h) * (1 - k)
 
 
-def save(bpy, img, name, quality=90):
+def save(img, name, quality=90):
     """a JPEG; with --seed a lossless PNG instead, one of several passes to be averaged"""
     h, w = img.shape[:2]
     png = '--seed' in sys.argv
@@ -495,11 +520,11 @@ def save(bpy, img, name, quality=90):
     im = bpy.data.images.new(name, w, h)
     im.pixels.foreach_set(np.concatenate([img, np.ones((h, w, 1))], 2).astype(np.float32).ravel())
     im.filepath_raw = os.path.join(
-        os.environ.get('DRIFT_OUT', os.path.join(car.HERE, '..', 'docs', 'car')), name + ('.png' if png else '.jpg')
+        os.environ.get('DRIFT_OUT', os.path.join(HERE, '..', 'docs', 'car')), name + ('.png' if png else '.jpg')
     )
     im.file_format = 'PNG' if png else 'JPEG'
     im.save(quality=quality)
-    print('->', im.filepath_raw, '%.0fs' % (time.time() - car.T0), os.path.getsize(im.filepath_raw) // 1024, 'kB', flush=True)
+    print('->', im.filepath_raw, '%.0fs' % (time.time() - T0), os.path.getsize(im.filepath_raw) // 1024, 'kB', flush=True)
 
 
 def pack(file, parts):
@@ -524,33 +549,32 @@ def unpack(file):
 
 
 if __name__ == '__main__':
-    import bpy
-
-    name = sys.argv[1]
+    car, name = load(sys.argv[1]), sys.argv[2]
     w = arg('--w', 1600 if name == 'sheet' else 2400)
-    parts = unpack(arg('--mesh', '')) if '--mesh' in sys.argv else car.true_normals(car.build(2.3, 2.3)[0])
-    print('car ready %.0fs' % (time.time() - car.T0), flush=True)
+    parts = unpack(arg('--mesh', '')) if '--mesh' in sys.argv else true_normals(car.make(2.3, 2.3), car)
+    print('car ready %.0fs' % (time.time() - T0), flush=True)
+    file = '' if car.name == 'ray' else car.name + '_'
     if name == 'pack':
-        pack(sys.argv[2], parts)
+        pack(sys.argv[3], parts)
     elif name == 'sheet':  # six plain views, each lit for its own side; --view gives just one of them
         c, r, only = w // 2, w * 9 // 32, arg('--view', '')
         S = np.zeros((3 * r, w, 3))
-        for i, (k, v) in enumerate(SIX.items()):
+        for i, (k, v) in enumerate(car.page['six'].items()):
             if only and k != only:
                 continue
-            bpy, s, cam = studio(parts, c, r, arg('--spp', 96), arg('--dev', 'CPU'), v[0])
-            view = shoot(bpy, s, cam, v, c, r)
+            s, cam = studio(car, parts, c, r, arg('--spp', 96), arg('--dev', 'CPU'), v[0])
+            view = shoot(s, cam, v, c, r)
             S[(2 - i // 2) * r : (3 - i // 2) * r, i % 2 * c : (i % 2 + 1) * c] = view
-        save(bpy, view if only else S, 'view_' + only if only else 'sheet', 88)
+        save(view if only else S, file + ('view_' + only if only else 'sheet'), 88)
     else:
-        shot = SHOTS[name]
-        parts = car.doors(parts, shot[7])
+        shot = car.page['shots'][name]
         h = int(w * 0.525)
-        bpy, s, cam = studio(parts, w, h, arg('--spp', 220), arg('--dev', 'CPU'), shot[0], shot[7] > 0)
-        a, b = ground_lines(shot[0], shot[5]), side_lines(shot[0], shot[6])
-        pencil(bpy, s, 'blue', a[0] + b[0])
-        pencil(bpy, s, 'dark', a[1] + b[1])
-        pencil(bpy, s, 'red', stamp(shot, 'NOT TO SCALE', *STAMP[name]) if name in STAMP else [])
-        save(bpy, shoot(bpy, s, cam, shot, w, h), name, arg('--quality', 90))
+        s, cam = studio(car, swing(parts, car, shot[7]), w, h, arg('--spp', 220), arg('--dev', 'CPU'), shot[0], shot[7] > 0)
+        a, b = ground_lines(car, shot[0], shot[5]), side_lines(car, shot[0], shot[6])
+        pencil(s, 'blue', a[0] + b[0])
+        pencil(s, 'dark', a[1] + b[1])
+        note = car.page['stamp'].get(name)
+        pencil(s, 'red', stamp(shot, 'NOT TO SCALE', *note) if note else [])
+        save(shoot(s, cam, shot, w, h), file + name, arg('--quality', 90))
     sys.stdout.flush()
     os._exit(0)

@@ -1,0 +1,153 @@
+/* A lap that came in a link (line.js): the road on tracing paper, somebody's line on it, and what there is to say about it beside it, or below it on an upright phone. */
+.line {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  align-items: center;
+  gap: 2.8em;
+}
+.line .pic {
+  position: relative;
+  z-index: 0;
+  padding: 1em 1.4em;
+  transform: rotate(-1.1deg);
+  width: min(calc(100 * var(--vw) - var(--l) - var(--r) - 23em), calc((100 * var(--vh) - var(--t) - var(--b) - 5em) * 1.42));
+}
+.line .box {
+  aspect-ratio: 56 / 38;
+}
+.line .box svg {
+  width: 100%;
+  height: 100%;
+}
+.line .roadline .b1 {
+  stroke: var(--ink);
+  stroke-width: 13;
+  opacity: 0.13;
+}
+.line .roadline .b2 {
+  stroke: var(--ink);
+  stroke-width: 1.2;
+  opacity: 0.3;
+}
+.line .roadline .flagline {
+  stroke: var(--ink);
+  opacity: 0.75;
+}
+.line .theirs {
+  stroke-width: 4;
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: 0;
+  animation: theirs 2.8s cubic-bezier(0.35, 0.1, 0.3, 1);
+}
+@keyframes theirs {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+.line .side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 17em;
+  gap: 0.3em;
+}
+.line .side .main {
+  width: 100%;
+}
+.line .side .btn b {
+  font-size: 1.3em;
+}
+.line .side .small b {
+  font-size: 1.15em;
+}
+.line .side h2 {
+  font-size: 2.5em;
+  line-height: 0.95;
+  overflow-wrap: anywhere;
+}
+.line .side p {
+  margin: 0;
+  font-size: 1.2em;
+  overflow-wrap: anywhere;
+}
+.line .side p:empty,
+.line .time:empty {
+  display: none;
+}
+.line .time {
+  font-size: 3.6em;
+  line-height: 1.1;
+}
+.line .mine {
+  color: var(--blue);
+}
+.line .side .main {
+  margin-top: 1em;
+}
+.line:not(.ready):not(.spoilt) .side > *,
+.line.spoilt :is(.pic, .main) {
+  visibility: hidden;
+}
+.line.spoilt .pic {
+  display: none;
+}
+.tall .line {
+  grid-template-columns: auto;
+  align-content: center;
+  justify-items: center;
+  gap: 1.4em;
+}
+.tall .line .pic {
+  width: calc(86 * var(--vw));
+}
+.tall .line .box {
+  aspect-ratio: 36 / 33;
+  max-height: calc(100 * var(--vh) - var(--t) - var(--b) - 25em);
+  margin: 0 auto;
+}
+.tall .line .side {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: calc(84 * var(--vw));
+  gap: 0.25em 0.6em;
+}
+.tall .line .side > :is(h2, p, .time) {
+  grid-column: 1/3;
+}
+.tall .line .side .main {
+  grid-column: 1/2;
+  margin-top: 0.6em;
+}
+.tall .line .side .small {
+  margin-top: 0.6em;
+  align-self: stretch;
+  display: grid;
+  place-content: center;
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .line {
+    gap: 1.8em;
+  }
+  .line .side {
+    display: flex;
+    width: 17em;
+  }
+  .line .side .btn {
+    align-self: stretch;
+  }
+  .line .side h2 {
+    font-size: 2.1em;
+  }
+  .line .time {
+    font-size: 2.9em;
+  }
+  .line .side .main {
+    margin-top: 0.5em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .line .theirs {
+    animation: none;
+  }
+}

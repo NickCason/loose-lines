@@ -1,4 +1,4 @@
-// node tools/fits.mjs [--engine chromium|webkit] [--url http://...] [--only desk,poster] [--sizes 844x390,390x844] [--shots 1]
+// node tools/fits.mjs [--engine chromium|firefox|webkit] [--url http://...] [--only wall,poster] [--sizes 844x390,390x844] [--shots 1]
 // Does everything fit? Builds the game as it ships (the minifier once threw the title off the screen, and only the build showed it), serves it, opens every screen the interface has, and at every size asserts:
 //   every visible word and button is inside the window; no two words, buttons or small drawings lie on each other; nothing is too small to read on a phone; and the buttons that must be there are there.
 // Each size is tried plain, with a browser bar (what Safari takes from an iPhone: 180 px upright, 50 on its side; 84 on bigger screens), with a notch and home bar as an installed app has them, and, on its side, with both. The window is resized live from one to the next, so turning the phone is tested too. Exit code 1 if anything is wrong.
@@ -13,7 +13,7 @@ const A = process.argv.slice(2),
 for (let i = 0; i < A.length; i += 2) opt[A[i].slice(2)] = A[i + 1]
 const SIZES = (
     opt.sizes ||
-    '390x844,430x932,360x640,768x1024,844x390,932x430,667x375,1024x768,1180x820,1280x720,1366x650,1920x1080,2560x1440,3440x1440'
+    '2560x1080,430x932,390x844,360x640,768x1024,844x390,932x430,667x375,1024x768,1180x820,1280x720,1366x650,1920x1080,2560x1440,3440x1440'
   )
     .split(',')
     .map((s) => s.split('x').map(Number)),
@@ -96,11 +96,13 @@ p.on('pageerror', (e) => {
   bad++
   console.log('PAGEERROR', String(e.stack || e).slice(0, 400))
 })
+p.on('console', (m) => m.type() === 'error' && console.log('  said:', m.text().slice(0, 300)))
+p.on('framenavigated', (f) => f === p.mainFrame() && console.log('  the page is now', f.url().slice(0, 120)))
 await p.addInitScript(
-  `localStorage.setItem('loose-lines', JSON.stringify({ pages: 41, name: 'Bartholomew Longname', best: { 'porto:race': { time: 131.2, lap: 42.31, score: 1234567 }, 'sumi:race': { time: 160.2, lap: 51.02 }, 'works:race': { time: 754.3, lap: 151.02 }, 'porto:drift': { score: 1234567 } }, stamps: { 'porto:race': 1, 'sumi:race': 2, 'works:race': 3, 'porto:drift': 0 }, coverage: { porto: .46, sumi: 1, works: .03 }, nibs: { porto: [0, 1, 2, 3, 4], sumi: [0, 1, 2, 3, 4], works: [0, 2, 3, 4] } })); localStorage.setItem('loose-lines-trace-porto', JSON.stringify({ flying: { t: 142.31 } }))`
+  `localStorage.setItem('loose-lines', JSON.stringify({ door: 'list', pages: 41, drives: 9, beaten: { 1: true }, name: 'Bartholomew Longname', best: { 'porto:race': { time: 131.2, lap: 42.31, score: 1234567 }, 'sumi:race': { time: 160.2, lap: 51.02 }, 'works:race': { time: 754.3, lap: 151.02 }, 'porto:drift': { score: 1234567 } }, stamps: { 'porto:race': 1, 'sumi:race': 2, 'works:race': 3, 'porto:drift': 0 }, coverage: { porto: .46, sumi: 1, works: .03 }, nibs: { porto: [0, 1, 2, 3, 4], sumi: [0, 1, 2, 3, 4], works: [0, 2, 3, 4] }, seen: { cars: 9 } })); localStorage.setItem('loose-lines-trace-porto', JSON.stringify({ flying: { t: 142.31 } }))`
 )
 await p.goto(url + (url.includes('?') ? '&' : '?') + 'mute&fixed&dpr=0.25&q=0', { waitUntil: 'load', timeout: 60000 })
-await p.waitForFunction('window.game && game.session', null, { timeout: 90000, polling: 100 })
+await p.waitForFunction('window.game?.ui.now', null, { timeout: 90000, polling: 100 })
 await p.evaluate(() => {
   const U = game.ui,
     st = document.createElement('style')
@@ -108,8 +110,8 @@ await p.evaluate(() => {
     '#ui *, #ui *::before { transition: none !important; animation-duration: .001s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important }'
   document.head.append(st)
   game.set.boil = false
-  // a drive in full swing, frozen: the longest numbers and names there can be
-  const busy = (S) => {
+  // a drive in full swing, frozen: the longest numbers and names there can be. In: whose instruments
+  const busy = (S, In = U) => {
     S.phase = 'race'
     S.raceT = 754.3
     S.clockLeft = 118.4
@@ -120,17 +122,17 @@ await p.evaluate(() => {
     S.car.speed = 79.4
     S.car.beta = 0.7
     Object.assign(S.score, { total: 1234567, pts: 123456, mult: 10, steps: 10, idle: 0, angle: 0.9, gold: 9, inGold: true, ink: 0.6 })
-    const H = U.hud
+    const H = In.hud
     H.shown = 1234567
     H.gold(true)
     H.held(9)
     for (let i = 0; i < 120; i++) {
-      U.hud.frame(1 / 60, S)
-      U.thumbs.frame(1 / 60)
+      H.frame(1 / 60, S)
+      In.thumbs.frame(1 / 60)
     }
     H.sc = 1 + 9 * H.grow + 0.1
     H.vs = 0
-    U.hud.frame(1 / 240, S)
+    H.frame(1 / 240, S)
   }
   // the lap you are tracing, or none
   const lapOf = (t) => Object.defineProperty(game.session.ghost, 'best', { configurable: true, get: () => t })
@@ -205,28 +207,57 @@ await p.evaluate(() => {
       S.road.at = road
       H.ce?.classList.add('live')
     }
+  /** The end of a run: the page, with everything that is said about it and one invitation. */
+  const finish = async (r) => {
+      U.hud.close()
+      U.thumbs.show(false)
+      U.driving = false
+      game.set.cards = { n: {} }
+      game.session.tape.n = 99
+      U.show('poster', { result: r, S: game.session })
+      for (let i = 0; i < 100 && !r.two && !document.querySelector('.cutting.live'); i++) await new Promise((ok) => setTimeout(ok, 50))
+    },
+    half = (name, place) => ({
+      name,
+      place,
+      crayon: 0xd8321f,
+      share: 0.51,
+      best: 142.31,
+      time: 754.3,
+      longest: 12.4,
+      stats: { figures: 12, houses: 3 }
+    }),
+    busily = () => new Promise((ok) => setTimeout(ok, 100))
   window.FIT = {
     screens: {
-      title: () => U.show('title', { asleep: true }),
-      desk: () => {
-        U.show('title', {})
-      },
-      'desk with pin': () => {
+      title: () => U.show('title'),
+      wall: () => {
+        U.show('wall')
         dispatchEvent(Object.assign(new Event('beforeinstallprompt'), { prompt() {}, userChoice: Promise.resolve({}) }))
       },
-      'sheets race': async () => {
-        U.show('sheets', { mode: 'race' })
-        await Promise.all(U.now.cards.map((c) => c.ready))
+      'a picture': () => U.stand('porto'),
+      'a picture, at night, for two': () => {
+        U.now.plate.pick('night')
+        U.now.plate.along(true)
       },
-      'sheets drift': () => {
-        U.show('sheets', { mode: 'drift' })
-      },
-      'sheets trace': () => {
-        U.show('sheets', { mode: 'trace' })
+      'a picture with a long name': () => {
+        U.now.plate.along(false)
+        U.stand('quiet', true)
       },
       settings: () => {
-        U.show('title', {})
+        U.show('wall')
         U.show('settings', {}, true)
+      },
+      'settings, with a mouse': () => {
+        const real = window.matchMedia
+        window.matchMedia = (q) => (/coarse/.test(q) ? { matches: false } : real.call(window, q))
+        U.back()
+        U.show('settings', {}, true)
+        window.matchMedia = real
+      },
+      'little hands': () => {
+        U.back()
+        U.show('hands', {}, true)
       },
       'race touch': async () => {
         U.hide()
@@ -245,7 +276,7 @@ await p.evaluate(() => {
         const S = game.session,
           c = S.car
         for (const [t, n, k] of [
-          ['scale figure', 25, 'person'],
+          ['scribbled!', 25, 'person'],
           ['new door', 250, 'big'],
           ['golden line', 420, 'gold'],
           ['traded paint', 40, ''],
@@ -337,21 +368,52 @@ await p.evaluate(() => {
       photo: () => {
         U.show('photo', {}, true)
       },
-      'poster race': () => {
+      'poster race': async () => {
         game.paused = false
         U.root.classList.remove('halted')
-        U.hud.close()
-        U.show('poster', { result: res('race'), S: game.session })
+        await finish(res('race'))
+      },
+      'poster two': async () => {
+        const S = game.session
+        S.seats = [S, S]
+        await finish({ ...res('race'), won: 0, two: [half('Bartholomew', 2), half('Clementine', 4)] })
+        delete S.seats
+      },
+      keeping: async () => {
+        await finish(res('race'))
+        Object.defineProperty(game, 'canFilm', { configurable: true, get: () => true })
+        U.now.keep()
+      },
+      'keeping, two names': async () => {
+        const S = game.session
+        S.seats = [S, S]
+        await finish({ ...res('race'), won: 0, two: [half('Bartholomew', 2), half('Clementine', 4)] })
+        delete S.seats
+        game.set.other = 'Clementine Longname'
+        U.now.keep()
+      },
+      'keeping, the film': () => {
+        game.reel = () => new Promise(() => {})
+        U.now.film()
+        U.now.told({ what: 'drawing', picture: document.createElement('canvas'), second: 17, seconds: 24 })
+      },
+      'keeping, there it is': () => {
+        U.now.job = null
+        U.now.in.querySelector('h2').textContent = 'There it is'
+        U.now.count.textContent = '12.4 MB'
+        const b = document.createElement('div')
+        b.innerHTML = '<button type="button" class="btn main"><span class="in"><b>Share it</b></span></button>'
+        U.now.first.before(b.firstChild)
+      },
+      'the good bits': () => {
+        game.goodBits = () => new Promise(() => {})
+        U.show('bits')
       },
       'drift touch': async () => {
         U.hide()
         await drive('sumi', 'drift')
       },
-      'poster drift': () => {
-        U.hud.close()
-        U.thumbs.show(false)
-        U.show('poster', { result: { ...res('drift'), stamp: 2 }, S: game.session })
-      },
+      'poster drift': () => finish({ ...res('drift'), stamp: 2 }),
       'free touch': async () => {
         U.hide()
         await drive('works', 'free')
@@ -397,8 +459,31 @@ await p.evaluate(() => {
       },
       'poster trace': () => {
         U.hud.hint('')
-        U.hud.close()
-        U.show('poster', { result: { ...res('trace'), laps: [142.31, 151.2, 160.8, 149.1, 144.4] }, S: game.session })
+        return finish({ ...res('trace'), laps: [142.31, 151.2, 160.8, 149.1, 144.4] })
+      },
+      'museum, a painting': async () => {
+        U.hide()
+        await drive('porto', 'free', true)
+        U.root.classList.add('hub')
+        U._corner(true)
+        U.near({ id: 'porto', mode: 'race' })
+        await busily()
+      },
+      'museum, for two, tracing': () => {
+        U.company = true
+        U.near({ id: 'quiet', mode: 'trace' })
+      },
+      'museum, keys': () => {
+        U.company = false
+        U.root.classList.remove('thumbed')
+        U.thumbs.show(false)
+        U.near({ id: 'works', mode: 'drift' })
+      },
+      'museum, the easel': () => U.near({ place: 'easel' }),
+      'museum, the garage': () => U.near({ place: 'garage' }),
+      'museum, no way in': () => {
+        U.near(null)
+        U.refused(new Error('Failed to fetch'))
       },
       'flip-book': async () => {
         U.hide()
@@ -441,18 +526,19 @@ await p.evaluate(() => {
           '<button type="button" class="btn main"><span class="in"><b>Share it</b></span></button><button type="button" class="btn row"><span class="in"><b>Throw it away</b></span></button>'
         I.append(...b.children)
       },
-      'the wall with a fridge': async () => {
+      'the wall with a fridge': () => {
         U.screens.flip.film = null
         U.screens.flip.pop = null
         game.flipbook(false)
         U.hide()
+        U.near(null)
+        U.root.classList.remove('hub')
         U.hud.close()
         U.thumbs.show(false)
         U.driving = false
         game.set.nibs.works = [0, 1, 2, 3, 4]
         game.set.seen.fridge = 1
-        U.show('sheets', { mode: 'race' })
-        await Promise.all(U.now.cards.map((c) => c.ready))
+        U.show('wall')
       },
       'the wall, fridge driven': () => {
         game.set.stamps['fridge:race'] = 3
@@ -460,15 +546,11 @@ await p.evaluate(() => {
         game.set.coverage.fridge = 1
         U.now.fill()
       },
-      'the wall in trace': () => {
-        U.show('sheets', { mode: 'trace' })
-      },
+      'a picture on the fridge': () => U.stand('fridge'),
       'poster fridge': async () => {
         U.hide()
         await drive('fridge', 'race')
-        U.hud.close()
-        U.thumbs.show(false)
-        U.show('poster', { result: res('race'), S: game.session })
+        await finish(res('race'))
       },
       'cover fridge': () => {
         U.hide()
@@ -494,6 +576,55 @@ await p.evaluate(() => {
         await U.garage()
         game.tick = () => {}
         U.cover.classList.remove('live', 'gone')
+      },
+      'garage pens': () => U.now.turn('pens'),
+      'garage cars': () => U.now.turn('cars'),
+      'two, on the way in': async () => {
+        game.tick = T0
+        await U.start('porto', 'race', { two: true })
+        for (let i = 0; i < 60 && !U.two; i++) await busily()
+        game.tick = () => {}
+        U.cover.classList.remove('live', 'gone')
+        U.two.frame(1 / 60)
+      },
+      'two, driving': () => {
+        const S = game.session
+        for (const [k, h] of U.two.halves.entries()) {
+          h.hud.el.classList.add('ready')
+          h.hud.el.querySelector('.sheetname')?.remove()
+          h.tell('')
+          busy(S.seats[k], h)
+        }
+      },
+      'two, one of them is home': () => {
+        U.two.halves[0].hud.$.chain.classList.remove('live')
+        U.two.halves[1].tell('<b>third is taken</b>half a minute more', 'late')
+      },
+      'little, driving': async () => {
+        game.tick = T0
+        await U.start('fridge', 'free', { little: true })
+        for (let i = 0; i < 60 && !U.little?.live; i++) await busily()
+        game.tick = () => {}
+        U.cover.classList.remove('live', 'gone')
+        U.root.classList.remove('hub')
+      },
+      'little, the end': () => {
+        U.little.lay()
+        U.little.stick()
+        U.little.el.classList.add('choose')
+        for (const a of document.getAnimations()) a.finish?.()
+      },
+      'behind a painting': () => {
+        U.waiting('sumi')
+      },
+      'the paper tore': () => {
+        U.event('torn')
+      },
+      'no paper': () => {
+        U.show('torn', { never: true })
+      },
+      'paper that did not come': () => {
+        U.show('torn', { lost: new Error('Failed to fetch'), again() {} })
       }
     },
     set(W, H, bar, notch) {
@@ -511,15 +642,20 @@ await p.evaluate(() => {
         U.hud.wide = 0
         for (let i = 0; i < 6; i++) U.hud.frame(1 / 240, game.session)
       }
+      if (U.driving && U.two && game.session.seats && !game.paused)
+        for (const [k, h] of U.two.halves.entries()) {
+          h.hud.wide = 0
+          for (let i = 0; i < 6; i++) h.hud.frame(1 / 240, game.session.seats[k])
+        }
       this.each[this.name]?.()
     },
     each: {},
     look(W, H) {
+      for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish() // what is on its way out has gone
       const out = [],
         boxes = [],
-        R = U.root,
         shown = (e) => {
-          for (let q = e; q && q !== R.parentNode; q = q.parentElement) {
+          for (let q = e; q && q !== document.body; q = q.parentElement) {
             const c = getComputedStyle(q)
             if (c.display === 'none' || c.visibility === 'hidden' || +c.opacity < 0.06) return false
           }
@@ -531,23 +667,15 @@ await p.evaluate(() => {
           (e.getAttribute('class') || e.parentElement.getAttribute('class') || e.tagName) +
           '>',
         phone = Math.min(W, H) < 500
-      const wall = R.querySelector('.sheets.open .wall'),
-        cards = wall ? [...wall.children] : [null]
-      for (const card of cards) {
-        card?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'instant' })
+      // the interface itself; and with two people the half of each
+      for (const R of [U.root, ...document.querySelectorAll('.half:not(.away)')]) {
+        const room = R === U.root ? { left: 0, top: 0, right: W, bottom: H } : R.getBoundingClientRect()
         boxes.length = 0
         const w = document.createTreeWalker(R, NodeFilter.SHOW_TEXT)
         while (w.nextNode()) {
           const n = w.currentNode,
             e = n.parentElement
-          if (
-            !n.data.trim() ||
-            !e ||
-            e.closest('.sr,style,.smear b:nth-child(-n+3),.st') ||
-            (card && e.closest('.sheet') && !card.contains(e)) ||
-            !shown(e)
-          )
-            continue
+          if (!n.data.trim() || !e || e.closest('.sr,style,.smear b:nth-child(-n+3),.st') || !shown(e)) continue
           const svg = e.closest('svg')
           if (svg && !e.classList.contains('body')) continue
           const g = document.createRange()
@@ -576,12 +704,12 @@ await p.evaluate(() => {
               })
           }
         for (const e of R.querySelectorAll('button, input, [role=slider]')) {
-          if ((card && e.closest('.sheet') && !card.contains(e)) || !shown(e)) continue
+          if (!shown(e)) continue
           const r = e.getBoundingClientRect()
           if (r.width > 1) boxes.push({ e, t: 'button', x0: r.left, x1: r.right, y0: r.top, y1: r.bottom, n: name(e) })
         }
         for (const q of boxes) {
-          const d = [-q.x0, -q.y0, q.x1 - W, q.y1 - H].map((v) => Math.round(v)),
+          const d = [room.left - q.x0, room.top - q.y0, q.x1 - room.right, q.y1 - room.bottom].map((v) => Math.round(v)),
             m = Math.max(...d)
           if (m > 1) out.push(`${q.t} ${['left', 'top', 'right', 'bottom'][d.indexOf(m)]} by ${m}: ${q.n}`)
         }
@@ -605,7 +733,7 @@ await p.evaluate(() => {
             if (k > 0.12) out.push(`overlap ${(k * 100) | 0}%: ${a.n} / ${c.n}`)
           }
       }
-      const sc = R.querySelector('.settings.open')
+      const sc = U.root.querySelector('.settings.open')
       if (sc && sc.scrollHeight > sc.clientHeight + 3) out.push(`settings has to be scrolled, ${sc.scrollHeight - sc.clientHeight}px`)
       return [...new Set(out)]
     }
@@ -615,16 +743,23 @@ const names = await p.evaluate('Object.keys(FIT.screens)')
 let checks = 0
 // what has to be there: a button can also go missing altogether, and then everything fits
 const MUST = {
-  desk: 'Race|Drift|Free sketch|Trace|Garage|Settings',
-  'sheets race': 'Back|Race|Drift|Free sketch|Trace|Sheet 1, Porto Storto|Sheet 2|Sheet 3',
-  'the wall with a fridge': 'Sheet 1, Porto Storto|Sheet 2|Sheet 3|Sheet 4',
+  wall: 'museum|garage|settings|little hands|Porto Storto|Sumi Pass|The Works|Blackout|The Margins|The Quiet Planet|Issue No. 1|day|own',
+  'a picture': 'Back|race|drift|sketch|trace|as it is|Festa|One person|Two people',
+  'the wall with a fridge': 'The Fridge',
+  'garage cars': 'Fair Copy|Needle|Brick|Hairline|Grand Arc|Number Two|Big Softy|Soot|Take it out',
+  keeping: 'the drawing|the film|That will do',
+  'little hands': 'Here you are|Not now',
+  'the paper tore': 'Take a new sheet',
+  'paper that did not come': 'Try again|Not now',
+  'keeping, the film': 'Never mind',
+  'the good bits': 'Again|Keep|Look for yourself|Back',
   pause: 'Back to it|Start again|Flip-book|Look round|Settings|Leave it',
   'flip-book': 'before|Play or pause|next good moment|Speed|Camera|Keep this bit|Shut|Time',
   'flip cameras': 'the director|right behind|from the kerb|at the wheel|from above|walk round it',
   'flip keep': 'square|wide|tall',
   'flip working': 'Stop'
 }
-for (const k of ['race', 'drift', 'trace', 'fridge']) MUST['poster ' + k] = 'Keep the drawing|Flip-book|Again|Next sheet|Desk'
+for (const k of ['race', 'two', 'drift', 'trace', 'fridge']) MUST['poster ' + k] = 'The good bits|Keep|Again|Out'
 for (const n of names) {
   await p.setViewportSize({ width: 1280, height: 720 })
   await p.evaluate('FIT.set(1280, 720, 0, false)')

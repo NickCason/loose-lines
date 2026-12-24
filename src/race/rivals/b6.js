@@ -31,7 +31,12 @@ export default {
     ['SAYS EXCUSE ME', [0.7, 0.3, 2.45], [1.45, 3.3]]
   ],
   // the blower shakes the whole street; the chimney lids clap
-  move: 'if (b == 7) { p = rz(p, uPiv[7], .03 * sin(t * 47.)); p.y += .012 * sin(t * 61.); p.x += .008 * sin(t * 53.); } else p = rx(p, uPiv[b], .85 * max(0., sin(t * 8.5 + float(b) * 1.9)));',
+  // the blower shakes, and the lids on the two chimneys clap
+  move(S, piv, t) {
+    S.z(7, piv[7], 0.03 * Math.sin(t * 47))
+    S.push(7, 0.008 * Math.sin(t * 53), 0.012 * Math.sin(t * 61), 0)
+    for (const b of [8, 9]) S.x(b, piv[b], 0.85 * Math.max(0, Math.sin(t * 8.5 + b * 1.9)))
+  },
   draw(g, R) {
     const d = R.dark,
       pen = { wob: 1.3, over: 0.05, dbl: 0 },

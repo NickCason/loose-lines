@@ -802,10 +802,16 @@ export function limitSwitch(w, x, z, yaw, tag) {
   })
 }
 /** Drawn puffs: n clouds in a row, each a little bigger than the last; the row moves up one place and starts again. */
-export function puffs(w, x, y, z, { n = 4, r0 = 0.3, r1 = 1.2, d = [0.25, 1.5, 0], T = 0.7, yaw = 0, range = 120, o = {}, at = 0 } = {}) {
+export function puffs(
+  w,
+  x,
+  y,
+  z,
+  { n = 4, r0 = 0.3, r1 = 1.2, d = [0.25, 1.5, 0], T = 0.7, yaw = 0, range = 120, o = {}, at = 0, key = 'puffs' } = {}
+) {
   const g = w.s
   g.at(x, y, z, 0, () =>
-    mv(w, 'puffs', { kind: 'cloth', p: { dx: d[0], dy: d[1], dz: d[2], T, at }, range }, () => {
+    mv(w, key, { kind: 'cloth', p: { dx: d[0], dy: d[1], dz: d[2], T, at }, range }, () => {
       for (let i = 0; i < n; i++)
         g.at(d[0] * i, d[1] * i, d[2] * i, yaw, () => {
           const r = lerp(r0, r1, i / Math.max(1, n - 1)),

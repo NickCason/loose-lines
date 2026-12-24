@@ -1,39 +1,7 @@
 // Everything in Porto Storto that moves. Each function is a pure sum over the clock t and `since` (seconds since a car set it off, -1 if nothing has): no memory, so UNDO and slow motion are free.
+import { about, ax, bounce, clamp, ease, frac, GONE, mul, set, spun, TAU, topple } from './turn.js'
 const S = Math.sin,
-  C = Math.cos,
-  TAU = Math.PI * 2,
-  clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x),
-  ease = (a, b, x) => {
-    const t = clamp((x - a) / (b - a))
-    return t * t * (3 - 2 * t)
-  },
-  frac = (x) => x - Math.floor(x),
-  GONE = -400
-// ---- turning about any axis (quaternions, then the yaw pitch roll the engine wants)
-const ax = (x, y, z, a) => {
-    const s = S(a / 2)
-    return [x * s, y * s, z * s, C(a / 2)]
-  },
-  mul = (a, b) => [
-    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
-    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
-    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
-    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
-  ]
-const set = (o, q) => {
-  const [x, y, z, w] = q
-  o.pitch = Math.asin(clamp(2 * (w * x - y * z), -1, 1))
-  o.yaw = Math.atan2(2 * (x * z + w * y), 1 - 2 * (x * x + y * y))
-  o.roll = Math.atan2(2 * (x * y + w * z), 1 - 2 * (x * x + z * z))
-}
-const about = (o, v, a) => set(o, ax(v[0], v[1], v[2], a)),
-  spun = (q, v) => {
-    const [x, y, z, w] = q,
-      tx = 2 * (y * v[2] - z * v[1]),
-      ty = 2 * (z * v[0] - x * v[2]),
-      tz = 2 * (x * v[1] - y * v[0])
-    return [v[0] + w * tx + y * tz - z * ty, v[1] + w * ty + z * tx - x * tz, v[2] + w * tz + x * ty - y * tx]
-  }
+  C = Math.cos
 /** Along a line of points [[x, y, z, yaw], ...] `step` metres apart, starting from where the thing was drawn. */
 const along = (P, step, u, o) => {
   const f = clamp(u / step, 0, P.length - 1.001),
@@ -54,20 +22,6 @@ const roll = (s, a, v) => {
   const t = v / a
   return s <= 0 ? 0 : s < t ? (a * s * s) / 2 : (a * t * t) / 2 + v * (s - t)
 }
-const bounce = (s, v, g = 13, k = 0.45) => {
-  let y = 0
-  for (let n = 0, t = s, u = v; n < 5 && t >= 0; n++) {
-    const T = (2 * u) / g
-    if (t < T) {
-      y = u * t - (g * t * t) / 2
-      break
-    }
-    t -= T
-    u *= k
-  }
-  return y
-}
-const topple = (s, a, T = 0.55) => (s <= 0 ? 0 : s < T ? a * (s / T) ** 2 : a - 0.16 * Math.abs(S((s - T) * 9)) * Math.exp(-(s - T) * 5))
 
 export const MOVERS = {
   // ---- always
@@ -76,14 +30,10 @@ export const MOVERS = {
     o.y = S(a) * 0.11 * p.k
     set(o, mul(ax(p.u[0], 0, p.u[2], S(a * 0.83 + 1) * 0.055 * p.k), ax(p.u[2], 0, -p.u[0], S(a * 0.61) * 0.03 * p.k)))
   },
-  beam: (t, s, p, o) => {
-    o.yaw = t * 0.42
-  },
   vane: (t, s, p, o) => {
     o.yaw = 0.9 * S(t * 0.31) + 0.5 * S(t * 0.83 + 1) + 0.12 * S(t * 3.7) + (s >= 0 ? 22 * (1 - Math.exp(-s * 0.6)) : 0)
   },
   hand: (t, s, p, o) => about(o, p.n, -(t * p.v + (s >= 0 ? p.v * 26 * (1 - Math.exp(-s * 0.7)) : 0) + 0.1 * S(t * 7) * p.v)),
-  sun: (t, s, p, o) => about(o, p.n, t * 0.35 + 0.06 * S(t * 2.2)),
   rock: (t, s, p, o) => about(o, p.n, p.k * S(t * p.w + (p.a || 0))),
   cup: (t, s, p, o) => {
     const u = frac(t * p.v + p.a),
@@ -162,39 +112,6 @@ export const MOVERS = {
     o.x = 0.4 * S(t * 1.3 + p.a * 9) * u
     o.yaw = t * 0.8
     if (s >= 0 && s < 2.4) o.y += 2.5 * S(s * 1.3)
-  },
-  // ---- the cat
-  breathe: (t, s, p, o) => {
-    const b = S(t * 1.05 + p.a)
-    o.y = p.k * (b + 0.22 * b * b)
-    if (s >= 0 && s < 6) o.y += 0.3 * p.k * S(clamp(s * 1.6) * Math.PI)
-  },
-  head: (t, s, p, o) => {
-    const up = s < 0 ? 0 : ease(0.1, 0.7, s) * (1 - ease(4.6, 6.6, s)),
-      look = s < 0 ? 0 : ease(0.4, 2.4, s) * (1 - ease(4.4, 6.4, s)),
-      q = mul(ax(0, 1, 0, look * p.turn), ax(p.n[0], p.n[1], p.n[2], up * 0.3 + 0.018 * S(t * 1.05 + 0.6)))
-    set(o, q)
-    o.y = up * 1.1 + 0.06 * S(t * 1.05 + 0.5) * (1 - up)
-    if (p.f) {
-      const open = s > 0.3 && s < 5.6 && !(s > 2.2 && s < 2.32) ? 0 : -1.5,
-        f = spun(q, p.f)
-      o.x += f[0] * open
-      o.y += f[1] * open
-      o.z += f[2] * open
-    }
-  },
-  flick: (t, s, p, o) => {
-    const q = t % 7.3,
-      idle = 0.1 * S(t * 0.8) + (q < 1.3 ? 0.55 * S(q * 9.7) * Math.exp(-q * 1.6) : 0),
-      a = s >= 0 && s < 6 ? 0.7 * S(s * 5.2) * Math.exp(-s * 0.35) : 0
-    about(o, p.n, idle + a)
-  },
-  zed: (t, s, p, o) => {
-    const u = frac(t * 0.24 + p.a)
-    o.y = -2.6 + u * 6.4
-    o.x = 0.5 * S(t * 1.4 + p.a * 7)
-    o.z = 0.3 * S(t + p.a)
-    if (s > 0.1 && s < 7.5) o.y = GONE
   },
   shout: (t, s, p, o) => {
     o.y = s >= (p.t0 || 0) && s < (p.t0 || 0) + p.T ? 0.15 * S(t * 14) : GONE
@@ -298,6 +215,10 @@ export const MOVERS = {
     o.yaw = 0.16 * S(t * 1.6) + (s >= 0 && s < 4 ? 0.75 * S(s * 15) * Math.exp(-s * 0.8) : 0)
   },
   wheel: (t, s, p, o) => about(o, p.n, 0.7 * S(t * 0.6) + (s >= 0 ? 9 * S(s * 1.7) * Math.exp(-s * 0.5) : 0)),
+  /** Down under the wheels, and up again with them. */
+  canvas: (t, s, p, o) => {
+    o.y = s < 0 ? 0.04 * S(t * 1.9) : -1.1 * C(s * 13) * Math.exp(-s * 3.2) * Math.min(1, s * 30)
+  },
   run: (t, s, p, o) => {
     if (s < 0) return
     const L = (p.P.length - 1) * p.step,

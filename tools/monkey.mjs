@@ -1,4 +1,4 @@
-// node tools/monkey.mjs [maps] [modes] [seconds]: somebody who presses everything. Fast-forwards a run on every sheet in every mode with wild steering, UNDO, ink, camera, pause and the flip-book, and looks for errors, lost cars and things left behind on the graphics card.
+// node tools/monkey.mjs [maps] [modes] [seconds]: somebody who presses everything (a mode with a 2 behind it, as in drift2: two of them; a map with a mood behind it, as in porto:rain: in that weather). Fast-forwards a run on every sheet in every mode with wild steering, UNDO, ink, camera, pause and the flip-book, and looks for errors, lost cars and things left behind on the graphics card.
 import { chromium } from 'playwright'
 const [maps = 'porto,sumi,works,fridge', modes = 'race,drift,free,trace', secs = 70] = process.argv.slice(2),
   PORT = process.env.PORT || 5310
@@ -41,7 +41,9 @@ for (const m of maps.split(','))
           let seed = 7
           const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
             raf = () => new Promise((ok) => setTimeout(ok, 0))
-          const S = await g.open(m, mode)
+          const two = mode.endsWith('2'),
+            [id, mood] = m.split(':'),
+            S = await g.open(id, two ? mode.slice(0, -1) : mode, { mood, ...(two ? { two: true } : {}) })
           if (!S) return { fail: 'did not open' }
           S.skip = true
           g.paused = true
@@ -65,12 +67,16 @@ for (const m of maps.split(','))
             else if (!auto) inp.hand = inp.drift = 0
             inp.boost = rnd() < 0.3 ? 1 : 0
             inp.undo = false
+            inp.tool = rnd() < 0.03
+            if (i % 240 === 0)
+              for (const [k, c] of S.cars.entries())
+                if (!S.tools.hand[k]) S.tools.give(c, ['pencil', 'plane', 'eraser', 'ruler', 'ink', 'tape'][(i / 240 + k) % 6])
             if (S.phase === 'race' && rnd() < 0.004) {
               S.undo?.()
               undos++
             }
             if (rnd() < 0.002) S.back?.()
-            S.frame(1 / 60, inp, g.aspect)
+            S.frame(1 / 60, two ? { two: [inp, { ...inp, steer: -inp.steer, hand: !inp.hand, horn: rnd() < 0.02 }] } : inp, g.aspect)
             if (i % 10 === 0) S.draw(1 / 60)
             const c = S.car
             if (![c.x, c.y, c.z, c.vx, c.vz, c.yaw].every(Number.isFinite)) {
@@ -94,6 +100,14 @@ for (const m of maps.split(','))
               await raf()
             }
           }
+          // the good bits of it: a second and a half of them, and then somebody presses Back
+          let film = 0
+          if (g.canFilm) {
+            const f = await g.goodBits()
+            await new Promise((ok) => setTimeout(ok, 1500))
+            film = Math.round(f?.seconds || 0)
+            f?.stop()
+          }
           const info = g.gl.info.memory
           return {
             s: Math.round((performance.now() - t0) / 1000),
@@ -101,6 +115,7 @@ for (const m of maps.split(','))
             done: S.done,
             undos,
             books,
+            film,
             lost,
             far: Math.round(far),
             broken: S.solids.count,

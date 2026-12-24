@@ -4,6 +4,7 @@
 //   tyres    a groan as the grip runs out, then a hand that shades with a soft pencil, the squeal as a colour under it
 //   around   road, wind, the wall, five rivals that are pencils
 //   tape     a few seconds of everything heard, which UNDO plays backwards
+// With two players there are two of these. The second has no rivals and no tape, those belong to the race and not to a car.
 
 const FS = sampleRate
 const clamp = (x, a = 0, b = 1) => (x < a ? a : x > b ? b : x)
@@ -75,7 +76,8 @@ const SURFACE = [
   /* wood     */ [0.5, 0.95, 0.5, 210, 0.95, 1.5, 88, 0, 0, 2000, 0],
   /* gravel   */ [0.0, 0.75, 0.7, 420, 0.7, 0.35, 70, 34, 0.8, 1900, 0],
   /* water    */ [0.0, 0.4, 0.3, 260, 3.0, 0.15, 60, 6, 0.35, 1100, 1],
-  /* concrete */ [0.8, 1.0, 0.55, 420, 5.0, 0.7, 56, 0.2, 0.06, 2200, 0]
+  /* concrete */ [0.8, 1.0, 0.55, 420, 5.0, 0.7, 56, 0.2, 0.06, 2200, 0],
+  /* sand     */ [0.0, 0.6, 0.5, 380, 6.0, 0.12, 60, 120, 0.3, 2300, 0]
 ]
 
 const NAMES = [
@@ -94,7 +96,8 @@ const NAMES = [
   'cam',
   'edge',
   'gold',
-  'duck'
+  'duck',
+  'side'
 ]
 const RIVALS = [0, 1, 2, 3, 4].map((i) => ['g' + i, 'r' + i, 'p' + i])
 
@@ -115,8 +118,10 @@ class Car extends AudioWorkletProcessor {
     )
   }
 
-  constructor() {
+  constructor(options) {
     super()
+    this.second = !!options?.processorOptions?.second
+    this.side = 0
     this.l = new Float32Array(400)
     this.r = new Float32Array(400)
     this.rate = 1
@@ -232,7 +237,7 @@ class Car extends AudioWorkletProcessor {
     }))
     this.dcL = this.dcR = 0
     // tape
-    this.tape = new Float32Array(TAPE)
+    this.tape = new Float32Array(this.second ? 0 : TAPE)
     this.tw = 0
     this.kept = 0
     this.back = 0
@@ -290,13 +295,17 @@ class Car extends AudioWorkletProcessor {
         r[i] = OUT * (r[i] - this.dcR)
       }
     }
+    // Two cars share the room that one had: each stands to its side and a little further back. What is hit keeps its own place, so this comes before the hits.
+    const side0 = this.side
+    this.side += (clamp(p.side[0], -1, 1) - side0) * 0.05
     for (let i = 0, x = this.pos; i < n; i++) {
-      const g = mix(live0, this.live, i / n)
+      const at = mix(side0, this.side, i / n),
+        g = mix(live0, this.live, i / n) * (1 - 0.5 * Math.abs(at))
       x += this.rate
       const k = x | 0,
         f = x - k
-      L[i] = (l[k] + (l[k + 1] - l[k]) * f) * g
-      R[i] = (r[k] + (r[k + 1] - r[k]) * f) * g
+      L[i] = (l[k] + (l[k + 1] - l[k]) * f) * g * (at > 0 ? 1 - at : 1)
+      R[i] = (r[k] + (r[k + 1] - r[k]) * f) * g * (at < 0 ? 1 + at : 1)
     }
     this.pos += this.rate * n - m
     l[0] = l[m]
@@ -312,7 +321,7 @@ class Car extends AudioWorkletProcessor {
         R[i] += b[i] * this.gate
       }
     }
-    this.reel(L, R, n, rewind, -ts)
+    if (!this.second) this.reel(L, R, n, rewind, -ts)
     return true
   }
 
@@ -377,7 +386,7 @@ class Car extends AudioWorkletProcessor {
     this.air.set(420 + 700 * this.spool, 0.8)
     this.sighAir.set(330 + 800 * this.sigh, 1.1)
 
-    const row = SURFACE[clamp(Math.round(p.surf[0]), 0, 6)],
+    const row = SURFACE[clamp(Math.round(p.surf[0]), 0, 7)],
       s = this.surf
     for (let i = 0; i < 11; i++) s[i] += (row[i] - s[i]) * mid
     for (let i = 0; i < 5; i++) {
@@ -703,7 +712,7 @@ class Car extends AudioWorkletProcessor {
         R += 0.8 * s
       }
       // the rivals draw their own lines: quick light strokes, hard pencils high and thin, soft ones low and broad, with a small hum inside
-      for (let k = 0; k < 5; k++) {
+      for (let k = 0; k < 5 && !this.second; k++) {
         const o = this.riv[k]
         if (o.g < 1e-4) continue
         if ((o.ph += o.r / FS) >= 1) {

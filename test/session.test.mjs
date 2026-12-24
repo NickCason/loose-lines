@@ -418,6 +418,84 @@ test('the paper you chose is there the next time', async () => {
     assert.equal((await desk()).game.sheetK, k, quality)
   }
 })
+test('the horn: whoever is in the way makes room, the others wave, birds go up, and UNDO forgets it', async () => {
+  const ring = (await MODS.ring()).default
+  MODS.walk = async () => ({
+    default: {
+      ...ring,
+      id: 'walk',
+      build(w) {
+        ring.build(w)
+        w.person({ x: 45, z: 14, yaw: 0 })
+        w.person({ x: 54, z: 6, yaw: 0 })
+      }
+    }
+  })
+  const S = await open('walk', { mode: 'free' })
+  go(S)
+  on(S, 0.6)
+  put(S.car, 45, 0, 0, 6)
+  const [inTheWay, beside] = S.crowd.list
+  S.honk()
+  assert.deepEqual([inTheWay.st, beside.st], [6, 2], 'one leaps, one waves')
+  on(S, 1.2)
+  assert.ok(
+    S.flocks.birds.some((b) => b.at >= 0),
+    'the gulls are up'
+  )
+  on(S, 2)
+  assert.ok(Math.abs(inTheWay.x - 45) > 1.5, 'and stands beside the road, not on it: ' + inTheWay.x.toFixed(1))
+  S.crowd.rewind(-1e9)
+  assert.deepEqual([inTheWay.st, inTheWay.x, beside.st], [0, 45, 0])
+  S.dispose()
+})
+test('a cashed-in chain sends its colour ahead down the road: the better the chain, the farther, and UNDO calls it back', async () => {
+  const S = await open('ring', { mode: 'free' }),
+    reach = (v) => {
+      S.reset()
+      go(S)
+      on(S, 0.2)
+      bring(S, S.car, 20, 20)
+      S.painted = 0
+      const n = S.page.stamps.length
+      S._flood(v)
+      on(S, 2, bot(S))
+      return { cells: S.painted, stamps: S.floods.length || S.page.stamps.length - n }
+    },
+    none = reach(100),
+    some = reach(600),
+    much = reach(9000)
+  assert.ok(some.cells > none.cells + 20, `${none.cells}, ${some.cells}`)
+  assert.ok(much.cells > some.cells * 1.5, `${some.cells}, ${much.cells}`)
+  assert.equal(S.floods.length, 0, 'and then it has run out')
+  on(S, 4, bot(S))
+  S._flood(9000)
+  assert.equal(S.floods.length, 1)
+  undo(S)
+  assert.equal(S.floods.length, 0, 'it never happened')
+  S.dispose()
+})
+test('the giant of a sheet wakes once, when the last lap begins, and again if UNDO takes that back', async () => {
+  const ring = (await MODS.ring()).default
+  MODS.den = async () => ({ default: { ...ring, id: 'den', giant: { name: 'the cat', wakes: 'UP IT GETS' } } })
+  const said = [],
+    S = await open('den', { mode: 'race', laps: 2, rivals: 0, emit: (e, d) => e === 'finale' && said.push(d.wakes) })
+  go(S)
+  on(S, 1)
+  bring(S, S.car, S.L - 20, 25)
+  on(S, 0.4)
+  assert.deepEqual(said, [], 'asleep')
+  on(S, 1.2, bot(S))
+  assert.equal(S.lap, 2)
+  assert.deepEqual(said, ['UP IT GETS'])
+  undo(S)
+  on(S, 0.1)
+  assert.equal(S.finale, false, 'back before the line it sleeps again')
+  bring(S, S.car, S.L - 20, 25)
+  on(S, 1.6, bot(S))
+  assert.deepEqual(said, ['UP IT GETS', 'UP IT GETS'])
+  S.dispose()
+})
 test('a game that is open in two windows forgets nothing', async () => {
   const a = await desk(),
     b = await desk()

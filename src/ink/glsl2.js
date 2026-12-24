@@ -1,16 +1,19 @@
 // The ground, the road, the sky and the sheet of paper itself.
 import { GROUND, GROUND_ID, GROUND_VS3, PAGE, PAGE_HEAD, ROAD, SKY } from './crayon.js'
-const SHADE = /* glsl */ `
+export const SHADE = /* glsl */ `
 #if MEDIUM == 2
 #define BLANK uPaper
 #else
 #define BLANK vec3(1.)
 #endif
 uniform sampler2D uShadow;
-uniform vec3 uSurf[9];
+uniform vec3 uSurf[9], uGiant[8], uGiants; // uGiant: the shadow of something enormous that walks about, as circles: x z radius. uGiants: one circle round all of them, so that ground far away from it has one thing to ask and not eight
 float shadeAt(vec2 p) {
   vec4 n = texture(uNoise, p * .09);
-  return smoothstep(.36, .62, texture(uShadow, (p + (n.ra - .5) * .7 - uP0.xy) * uP0.zw).r);
+  vec2 q = p + (n.ra - .5) * .7;
+  float s = smoothstep(.36, .62, texture(uShadow, (q - uP0.xy) * uP0.zw).r);
+  if (distance(q, uGiants.xy) < uGiants.z) for (int i = 0; i < 8; i++) s = max(s, smoothstep(.35, -.35, length(q - uGiant[i].xy) - uGiant[i].z));
+  return s;
 }
 float tick(float v, float at, float wpx) {
   float w = fwidth(v) + 1e-5;
@@ -111,6 +114,7 @@ ${GROUND}void main() {
   o.a = max(o.a, gr * near);
   o.a *= 1. - sh * .55;
 #endif
+  //:groundEnd
   float rl = drawnAt(uv);
   o = vec4(mix(BLANK, o.rgb, rl), o.a * rl);
 }
@@ -192,6 +196,7 @@ ${ROAD}void main() {
   ink = max(ink, tick(fract(d / w + .5), .5, .6) * step(.22, fract(s / 7.)) * step(.1, abs(fract(s / 7.) - .11)) * .7);
 #endif
   o.a = max(o.a, ink * near * .85);
+  //:roadEnd
   float rl = drawnAt(uv);
   o = vec4(mix(BLANK, o.rgb, rl), o.a * rl);
 }
@@ -291,12 +296,13 @@ void main() {
       ink = max(ink, smoothstep(1.5 * uPx, .3, abs(e) / fw) * (.25 + .13 * float(i)) * smoothstep(.2, .4, b.a));
     }
   }
+  //:skyEnd
   float rl = smoothstep(.0, 1., uReveal.z / 130. - b.r * .8);
   o = vec4(mix(BLANK, col, rl), ink * rl);
 }
 `
 // The last step: colour that strays a little from its lines, wet edges, outlines of whatever stands in front of something far, unfinished margins, construction lines at speed, and the tooth of the paper.
-export const PAGE_FS = /* glsl */ `
+export const PAGE_TOP = /* glsl */ `
 in vec2 v;
 out vec4 o;
 uniform sampler2D uSheet, uDepth;
@@ -304,10 +310,34 @@ uniform vec4 uCam, uMix, uSpeed;
 uniform vec2 uOut;
 uniform vec3 uPaper, uInk;
 uniform float uFade, uErase;
+uniform vec4 uImpact;
+uniform vec3 uAcc[8];
 float lin(float d) {
   float z = d * 2. - 1.;
   return 2. * uCam.x * uCam.y / (uCam.y + uCam.x - z * (uCam.y - uCam.x));
 }
+/**
+ * The two or three frames an animator draws by hand when something really big happens: everything in black and white, splinters of ink flying in from the edges, the place of the hit blown out.
+ * uImpact: strength, which frame (0: none, 1: black on white, 2: white on black, 3: with one colour), and where on the page it happened. Every style calls this last.
+ */ vec3 impact(vec3 col, vec2 v) {
+  if (uImpact.y < .5) return col;
+  vec2 p = (v - uImpact.zw) * vec2(uRes.x / uRes.y, 1.);
+  float r = length(p), turns = atan(p.y, p.x) / 6.2831853 + .5, dark = 0.;
+  vec4 n = texture(uNoise, v * uRes / (420. * uPx) + uImpact.y * .31);
+  for (int i = 0; i < 2; i++) {
+    float N = i == 0 ? 31. : 67., u = turns * N, k = floor(u), h = fract(sin((k + float(i) * 57. + uImpact.y * 13.) * 91.7) * 4375.5), h2 = fract(h * 57.3);
+    float from = mix(.95, .28, h * uImpact.x), w = (r - from) * mix(.9, 2.6, h2) * (i == 0 ? 1. : .6);
+    dark = max(dark, step(h2, i == 0 ? .62 : .5) * smoothstep(0., .02, w - abs(fract(u) - .5) * 6.2831853 / N * r * 3.2 + (n.r - .5) * .05)); // a splinter: a point near the hit, wide at the edge of the page
+  }
+  float l = dot(col, vec3(.30, .52, .18)) + (n.g - .5) * .22 + smoothstep(.42 * uImpact.x, .0, r) * .7;
+  float ink = max(smoothstep(.56, .50, l), dark);
+  if (uImpact.y > 2.5) return mix(mix(uAcc[1], vec3(1.), smoothstep(.62, .70, l)), vec3(.05, .04, .07), ink);
+  return uImpact.y > 1.5 ? mix(vec3(.04, .03, .06), vec3(1.), max(1. - smoothstep(.40, .46, abs(l - .52) * 3.), dark)) : mix(vec3(1.), vec3(.05, .04, .07), ink);
+}
+`
+export const PAGE_FS =
+  PAGE_TOP +
+  /* glsl */ `
 ${PAGE_HEAD}${PAGE}void main() {
   vec2 px = 1. / uRes;
   vec4 nA = texture(uNoise, v * uRes / (300. * uPx)), nB = texture(uNoise, v * uRes / (74. * uPx) + uBoil * .37);
@@ -367,13 +397,15 @@ ${PAGE_HEAD}${PAGE}void main() {
   uPaper;
 #endif
   ink = clamp(ink * (.9 + .26 * tooth), 0., 1.);
+  //:pageWash
   vec3 col = mix(paper * w, uInk, ink);
   if (uFade > 0.) {
     float k = smoothstep(uFade * 1.3 - .3, uFade * 1.3, nA.r * .6 + nB.r * .4);
     vec3 bl = paper * blank;
     col = mix(bl, col, k);
   }
-  o = vec4(col, 1.);
+  //:pageEnd
+  o = vec4(impact(col, v), 1.);
 }
 #endif
 `

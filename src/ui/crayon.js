@@ -207,6 +207,12 @@ export const star = (cls = '') => {
 /** A stick of wax, point down at 0 0. */
 export const stick = (c) =>
   `<svg ${NS} viewBox="-10 -74 30 76"><path d="M0 0 L-4.4 -13 L4.4 -13Z" style="fill:${c}"/><path d="M-5.6 -13 L5.6 -13 L5.6 -70 L-5.6 -70Z" style="fill:${c}"/><path d="M-5.6 -20 L5.6 -20 M-5.6 -62 L5.6 -62" style="stroke:#2a2433;stroke-width:2"/><path d="M-3.4 -16 L-3.4 -66" style="stroke:#fff;stroke-width:1.7;opacity:.5"/></svg>`
+/** A box of crayons, shut, and on the label whose it is. 60 by 40, like the papers it lies with. */
+export function carton(word) {
+  const S = strokes(word, { h: 12, seed: 9, odds: 0, wild: 0.8, colours: ['#e03226', '#2458c8', '#2f8f3a', '#7a35b0'] }),
+    x = 30 - S.w / 2
+  return `<svg ${NS} class="carton" viewBox="0 0 60 40" aria-hidden="true"><path d="M3 9L56.5 6.5L58 35.5L4 38Z" style="fill:#f3a12f;stroke:#2c2833;stroke-width:1.8"/><path d="M3 9L56.5 6.5L55 13.5Q50 16 30 16.2Q9 16.8 4.6 15.4Z" style="fill:#e58a1f;stroke:#2c2833;stroke-width:1.6"/><path d="M26 15.6Q30 20.5 34.5 15.2" style="fill:#c9701a;stroke:#2c2833;stroke-width:1.4"/><path d="M8.5 19.6L52.5 17.8L53.2 32.6L9.4 34.4Z" style="fill:#fffaf0;stroke:#2c2833;stroke-width:1.2"/><g transform="translate(${f(x)} 16.6)">${S.list.map((s) => `<path d="${s.d}" style="stroke:${s.colour};stroke-width:2.3"/>`).join('')}</g></svg>`
+}
 /** Paper torn off a pad: a row of holes nearly survived along the top. */
 export function torn(w, h, r) {
   const P = [],

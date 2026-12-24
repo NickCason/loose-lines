@@ -285,35 +285,46 @@ export function bloom(k, seed = 3, w = 120, h = 84) {
   x.putImageData(I, 0, 0)
   return c.toDataURL()
 }
-/** Worn rubber and dry pigment: one small picture of blotches, used as a mask. */
+/** Worn rubber and dry pigment: one small picture of blotches, used as a mask. Five grids of random dots, each finer than the one before, and what lies between the dots is smoothed. */
 export function blotches(size = 256, seed = 5, lo = 0.3, soft = 0.16) {
   const c = document.createElement('canvas'),
     x = ((c.width = c.height = size), c.getContext('2d')),
     I = x.createImageData(size, size),
     r = rnd(seed),
-    oct = [4, 9, 26, 64, 128].map((n) => {
-      const g = Array.from({ length: n * n }, r)
-      return (u, v) => {
-        const X = u * n,
-          Y = v * n,
-          i = Math.floor(X),
-          j = Math.floor(Y),
-          a = X - i,
-          b = Y - j,
-          s = a * a * (3 - 2 * a),
-          t = b * b * (3 - 2 * b),
-          q = (p, k) => g[((k + n) % n) * n + ((p + n) % n)]
-        return (q(i, j) * (1 - s) + q(i + 1, j) * s) * (1 - t) + (q(i, j + 1) * (1 - s) + q(i + 1, j + 1) * s) * t
-      }
-    }),
-    k = [0.3, 0.2, 0.2, 0.18, 0.12]
-  for (let j = 0; j < size; j++)
+    v = new Float64Array(size * size)
+  for (const [n, much] of [
+    [4, 0.3],
+    [9, 0.2],
+    [26, 0.2],
+    [64, 0.18],
+    [128, 0.12]
+  ]) {
+    const g = Float64Array.from({ length: n * n }, r),
+      // for every pixel along one side: the dot before it, the dot after it, and how much of the second
+      a = new Uint8Array(size),
+      b = new Uint8Array(size),
+      k = new Float64Array(size)
     for (let i = 0; i < size; i++) {
-      let v = 0
-      oct.forEach((o, n) => (v += o(i / size, j / size) * k[n]))
-      const a = Math.max(0, Math.min(1, (v - lo) / soft))
-      I.data[(j * size + i) * 4 + 3] = 255 * a
+      const at = (i / size) * n,
+        t = at % 1
+      a[i] = at
+      b[i] = (a[i] + 1) % n
+      k[i] = t * t * (3 - 2 * t)
     }
+    for (let j = 0; j < size; j++) {
+      const over = a[j] * n,
+        under = b[j] * n,
+        low = k[j] * much,
+        high = much - low
+      for (let i = 0; i < size; i++) {
+        const right = k[i],
+          left = 1 - right
+        v[j * size + i] +=
+          (g[over + a[i]] * left + g[over + b[i]] * right) * high + (g[under + a[i]] * left + g[under + b[i]] * right) * low
+      }
+    }
+  }
+  for (let i = 0; i < v.length; i++) I.data[i * 4 + 3] = 255 * Math.max(0, Math.min(1, (v[i] - lo) / soft))
   x.putImageData(I, 0, 0)
   return c
 }

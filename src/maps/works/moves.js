@@ -1,5 +1,7 @@
 // How everything in The Works moves. Each is a pure function of the clock t and of `since`, the seconds since something set it off (-1: nothing has).
 // Most of it is one equation, the step response of a second-order system: notes, needles, barriers and the loop that was tuned by ear.
+import { idle, WALK } from './walk.js'
+
 const PI = Math.PI,
   TAU = PI * 2,
   G = 9.81
@@ -55,13 +57,6 @@ const turned = (t, s, w) => {
   const u = c01((s - UP0) / (UP1 - UP0))
   return w * (t - s + DOWN * (1 - Math.exp(-s / DOWN)) + (UP1 - UP0) * (u * u * u - u ** 4 / 2) + Math.max(0, s - UP1))
 }
-/** Compasses: seconds into the round, and how far the leg has walked (radians). */
-const WALK = 1.93,
-  ROUND = 34,
-  walk = (t) => {
-    const u = mod(t - 103.5, ROUND)
-    return [u, WALK * (ease(0, 14, u) - ease(19, 30, u)), ease(17, 19, u) * (1 - ease(30, 32, u))]
-  }
 
 export const MOVES = {
   // ---- paper engineering: notes lie flat on the ground and stand up as you come
@@ -96,14 +91,15 @@ export const MOVES = {
   hook: (t, since, p, o) => {
     o.pitch = p.a * Math.sin(p.w * t)
   },
-  // ---- the compasses walk; the lead lifts on the way back; the first time round the line grows out of it
+  // ---- the small pair of compasses on a drawn track (src/maps/drawn/works.js) walks round its circle and never gets any further. The great pair is in walk.js
   compass: (t, since, p, o) => {
-    const [, a, lift] = walk(t)
+    const [, a, off] = idle(t)
     o.yaw = a
-    o.roll = -0.022 * lift
+    o.roll = -0.022 * off
   },
+  // the first time round, the line grows out of the lead
   arc: (t, since, p, o) => {
-    o.yaw = t > 103.5 + 14 ? WALK : walk(Math.max(t, 103.5))[1]
+    o.yaw = t > 103.5 + 14 ? WALK : idle(Math.max(t, 103.5))[1]
   },
   // ---- goods in, goods out
   belt: (t, since, p, o) => {

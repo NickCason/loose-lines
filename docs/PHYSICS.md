@@ -56,7 +56,7 @@ The old car (two axles, no springs) felt good, and still differed from the real 
 2. **What each tyre can hold.** Four loads, from the springs of the step before. Twice the load gives 17 % less grip per kilo, so a car that leans on two wheels holds less than one that stands on four. Each wheel has its own ground, so two wheels in the grass hold less and drag the car that way.
 3. **Front pair, rear pair.** Slip angle in, sideways push out, along one curve with a peak and a gentle slope behind it. The rear pair shares its grip between pushing and holding. The locked rear axle pushes harder on the wheel that carries more, the outer one, and that turns the car in.
 4. **The body.** The tyres push at the road, the mass sits 45 cm above it, so the body leans and nods. Each spring, damper, bar and rubber stop answers. Out come four new loads and the way the body stands. The picture draws exactly that.
-5. **In the air** nothing holds, and the wing turns the car to meet the ground it is about to land on. On landing, tyres and dampers take three quarters of the fall at once, the springs and stops take the rest, and the body comes up again slowly.
+5. **In the air** nothing holds. The wing turns the car to meet the ground it is about to land on, and swings the tail in behind the nose. On landing, tyres and dampers take three quarters of the fall at once, the springs and stops take the rest, and the body comes up again slowly.
 
 `src/car/ground.js` says what is under each wheel: the height of the road, how rough it is, and the kerb.
 
@@ -67,6 +67,45 @@ The old car (two axles, no springs) felt good, and still differed from the real 
 **The help** (0 to 1, in the settings; 0.2 on a computer, 0.35 on a phone) is five small hands. It lets the front wheels follow the road more exactly, calms the turning, steadies the angle a little in the gold stretch, catches the car just before it goes round, and leans gently toward the road. It mostly lets go while you hold DRIFT. It also decides how much mercy there is. Full stick in a drift, foot down: with no help you spin after 1.4 s, with 0.2 after 2.5 s, with 0.35 the car goes very deep and comes back, with 0.7 it stops at 40 degrees.
 
 Everything the car needs to carry on is in `Car.FIELDS`. The same inputs give the same drive, to the last bit. A step makes no arrays, objects or closures; the engine underneath still boxes about fifty numbers, 0.8 KB, a quarter of what the old car left behind.
+
+## Things that turn up
+
+**Ramps** (`src/race/ramps.js`). `session.ramps.add({ x, z, yaw, len, w, rise })`: the middle of its foot, the way up, and its size. It grows in a quarter of a second, stands for `life` seconds and crumbles over 0.8, slowly enough for whoever stands on it to settle with it. The ground adds it to the height of every point it is asked about, so every wheel knows. A wheel can climb 12 cm from one moment to the next, which is enough for the foot of any ramp at any speed and too little for its side. That one number is why you go through the side like through paper and are never flung. All of it follows from the clock and one list, so UNDO, slow motion and the flip-book need nothing extra.
+
+**In the air** the wing swings the tail in behind the nose, and the steering helps a little. Before, a car that left a ramp half turned kept turning, 60 degrees a second, and landed sideways.
+
+**Paper wings** (`car.glide(seconds)`). For a few seconds the car is a paper plane. It turns because it leans, as planes do: the turning is 30 m/s² times the tangent of the lean, divided by the speed. Height is paid for with speed, 12 m/s² worth, and paid back on the way down; that is the whole trick of flying without an engine. It keeps about three metres above the road, looks one second ahead along its curve, and climbs over any roof it sees there: the ground keeps a coarse map of roofs, one height for every three metres. Hold DRIFT or the brake to climb. The farther it has strayed, the earlier it turns home. When the time is up it needs a level, dry place on or near the road without roofs, and usually finds one within a second or two. Then it floats down at less than a metre a second, unfolds, and is a car again.
+
+**Rain and snow** (`ground.wet`, `ground.snow`, 0 to 1; whoever makes the weather sets them). Rain leaves 76 % of the grip, snow 52 %, whatever lies underneath. Tyres also get softer: they answer later, give their best at a larger angle, and lose less when they slide. The help stays as strong as it was, and against weaker tyres it counts for more. So slides are longer and slower, not harder. Real snow is meaner: on packed snow at -6 °C a car was measured at 0.35 to 0.38, a third of our road tyre, and nobody would get up the streets of Porto.
+
+**Little hands** (`car.nanny`, 0 to 1). For somebody who is four, the stick does not turn the car. It says where on the road to drive: hold left, and it swerves over and runs along the left side with a wheel on the pavement. The car goes by itself, at the speed the next bends allow, faster with the throttle and at a crawl with the brake. DRIFT throws the tail out, and the hand that keeps the car on the road works in a slide as well: it turns the whole car along with the road, angle and all. Past 40 degrees it holds on tightly, so the car does not go round. A paper plane follows the road in the same way, with the stick choosing the side. And whatever stops the car for a second, wets it, or keeps it from the road for a few, it folds up and is carried home, and nothing can be in the way of that. Six simulated children, one of whom holds everything down at once, drove a minute each on eight sheets: all of them went round, nobody stood still for longer than 1.2 seconds, and the unluckiest was carried home five times.
+
+## The fleet
+
+Underneath they are all the same car with other numbers: `new Car(ground, TUNES.brick)`, from `src/car/tunes.js`. The ray is the one all the rest of this page is about.
+
+- **Needle.** Long and low, pressed down by the air. It runs very straight and turns slowly, because its weight is spread over its length (twice the ray's resistance to turning). A quick flick hardly moves it. Half a second of flick swings it out to 43 degrees, and if you catch it too late it swings as far to the other side: a pendulum.
+- **Brick.** Tall and short. It leans twice as far as the ray and slides when you lift, brake or look at it. Then its four driven wheels pull it straight: driven front wheels pull along the way they point, and in a slide they point out of it. It does not spin.
+- **4H.** Never gets loose. With DRIFT held it leans on its tail for a moment, 14 degrees, and is straight again in a quarter of a second. It weighs three quarters of the others, and it is the one that gets pushed.
+- **2H.** Long even arcs at a modest angle, slow to come and slow to go.
+- **HB.** Does everything properly, and gets off the line like a dragster. The only pencil that spins if you overdo it.
+- **2B.** Soft and large. It leans, swings wide, slides when you lift, and comes back in its own time.
+- **6B.** Weighs twice as much as the others, so in a collision they move and it does not. Slow to turn, fast once it rolls.
+
+| | ray | needle | brick | 4H | 2H | HB | 2B | 6B |
+|---|---|---|---|---|---|---|---|---|
+| Lean in a hard corner, degrees | 2.4 | 1.8 | 4.7 | 1.7 | 3.0 | 3.5 | 3.5 | 2.8 |
+| 0 to 100 km/h, seconds | 2.0 | 1.9 | 1.8 | 2.1 | 2.0 | 1.9 | 1.9 | 2.0 |
+| Top speed, km/h | 197 | 217 | 186 | 198 | 204 | 195 | 197 | 224 |
+| Tightest corner at 108 km/h, metres | 27 | 28 | 28 | 27 | 30 | 27 | 27 | 29 |
+| Angle after half a second of DRIFT | 26 | 18 | 30 | 14 | 20 | 26 | 27 | 25 |
+| Quick flick with a lift | 38 | 15 | 47 | 5 | 21 | 42 | 38 | 35 |
+| Lifting in a hard corner | 11 | 7 | 21 | 6 | 12 | 13 | 20 | 10 |
+| Foot down in a hairpin | 25 | 3 | 5 | 4 | 15 | 38 | 27 | 25 |
+| Caught too late: how far to the other side | 43 | 53 | 20 | 22 | 24 | 24 | 10 | 25 |
+| Full stick in a slide, no help: spins after | 1.3 s | 1.3 s | never | never | never | 1.2 s | never | never |
+
+None is better than the others. Ten laps by five bots on each of eight sheets take within 3 % of the ray's time, with four exceptions out of 56: the needle on the narrow fridge (4.4 % slower), brick and 2B on the Quiet Planet (about 5 %, one bad lap each), and the 4H there (3.3 % faster).
 
 ## What we left out, and why
 
@@ -157,6 +196,10 @@ Leave these alone unless you know better.
 | `catch` | 0.25 | The part of a fall that is left for the springs and stops |
 | `keepF` | 0.8 | Steering that is left under full braking. A real tyre that brakes with everything has none left |
 | `save` | 4 | What opposite lock can still do in a deep slide, where 35 degrees of lock are not enough |
+| `down downAt` | 0, 0 | How hard the air presses the car down (times speed squared) and how far behind its mass. Only for the needle and the 4H |
+| `mass` | 1 | What it weighs in a collision, next to an ordinary car |
+| `four` | 0 | The front wheels' share of the engine. Only the brick has driven front wheels |
+| `aim` | 0.74 | The angle it likes to be held at, in radians. Only the bots look at this |
 | roughness and kerb, in `ground.js` | | At 72 km/h cobbles change a wheel's load by about 14 %, planks by 10, smooth paving by 7, asphalt by 3 to 5, and a kerb by up to 50 for a moment |
 
 ### Found by the search
@@ -195,6 +238,7 @@ Eleven of them ended at the edge of what they were allowed: `front`, `rearK`, `p
 1. Say what you want as a wish in `judge()` in `tools/tune.mjs`. One line each: a manoeuvre, a number, a range.
 2. `node tools/tune.mjs --judge` shows which wishes the car fails, and by how much.
 3. `node tools/tune.mjs 400 1` searches for 400 seconds with seed 1 and prints numbers for `TUNE`. Run two or three seeds and compare.
+   For another car of the fleet add `--as brick`: it is measured by its own wishes, `WANT` in the same file. Add `--road` for a last round in which it also has to lap five sheets.
 4. Look at the result with other eyes: `node tools/drift.mjs` (manoeuvres), `node tools/feel.mjs porto sumi works` (bots), `node tools/physics/torture.mjs` (try to break it), `npm test`. To compare with an older car, give the first one the path of its `physics.js`, and the others the same path after `--car`.
 
 If you only want to turn one screw. We tried each of these; the last column is what happened.
@@ -225,7 +269,8 @@ Read for this, and used:
 - M. Giaraffa, OptimumG, *Springs & Dampers* one to six, [collected](https://lfs.net/attachment/32094). Ride frequencies, roll per g, damping ratios, bump against rebound, front share of roll stiffness.
 - A maker of racing dampers on [ride frequency](https://www.penskeshocks.com/blog/natural-frequency-ride-frequency-cpm-in-race-suspension). 1.5 to 2.5 Hz for sports and road-race cars without wings.
 - Racing Car Dynamics, [Weight transfer](https://racingcardynamics.com/weight-transfer/). The three ways load crosses a car: wheels, arms, springs.
-- MotoIQ, [Basic drift chassis setup](https://motoiq.com/basic-drift-chassis-setup-part-1/3/). Front a little stiffer than the rear, 6 to 8 cm of bump travel, 4 to 5 of droop, soft rear dampers for grip, and never touch the bump stops in the middle of a slide.
+- A tuning magazine, [Basic drift chassis setup](https://motoiq.com/basic-drift-chassis-setup-part-1/3/). Front a little stiffer than the rear, 6 to 8 cm of bump travel, 4 to 5 of droop, soft rear dampers for grip, and never touch the bump stops in the middle of a slide.
+- F. Navin, M. Macnabb, C. Nicolletti, *Vehicle Traction Experiments on Snow and Ice*, SAE 960652, 1996, [abstract](https://doi.org/10.4271/960652). A midsize car on packed snow at -6 °C: 0.35 braking, 0.38 sideways, 0.20 driving off.
 - G. J. Heydinger and others, *Measured Vehicle Inertial Parameters*, NHTSA, 1999, [PDF](https://www.lfs.net/attachment/44487). Weight, height of the mass and inertia of real cars, two of them mid-engined two-seaters.
 - A measured 245/40 R18 tyre, [Project Chrono](https://raw.githubusercontent.com/projectchrono/chrono/main/data/vehicle/sedan/tire/Sedan_Pac02Tire.tir).
 - [Tire load sensitivity](https://en.wikipedia.org/wiki/Tire_load_sensitivity) and [Relaxation length](https://en.wikipedia.org/wiki/Relaxation_length): a second tyre (1.10, 1.08 and 0.97 at 4, 6 and 8 kN) and 0.12 to 0.45 m of rolling before a tyre answers, quoted from Milliken, Pacejka and Cossalter.
@@ -234,8 +279,8 @@ Read for this, and used:
 
 How respected games do it:
 
-- *Need for Speed Heat*, [the handling model](https://web.archive.org/web/20220725064503/https://www.ea.com/games/need-for-speed/need-for-speed-heat/news/under-the-hood-the-handling-model) (archived). Three ways in: stab the throttle, brake so that weight moves forward, or the handbrake for hairpins. The throttle sets the angle, and full throttle spins you.
-- *Inertial Drift*, [interview](https://gamingbolt.com/inertial-drift-interview-twin-stick-drifts). A second stick sets the angle directly. The four questions its maker asks of every car: how a drift starts, how it ends, how it changes sides, how you get more angle.
-- Criterion, [Vehicle Feel Masterclass](https://gdcvault.com/play/1025383/Vehicle-Feel-Masterclass-Balancing-Arcade). A solid physical model first, then a lot of help on top.
+- A big street-racing game, [its handling model](https://web.archive.org/web/20220725064503/https://www.ea.com/games/need-for-speed/need-for-speed-heat/news/under-the-hood-the-handling-model) (archived). Three ways in: stab the throttle, brake so that weight moves forward, or the handbrake for hairpins. The throttle sets the angle, and full throttle spins you.
+- An arcade racer about nothing but drifting, [interview](https://gamingbolt.com/inertial-drift-interview-twin-stick-drifts). A second stick sets the angle directly. The four questions its maker asks of every car: how a drift starts, how it ends, how it changes sides, how you get more angle.
+- Two makers of arcade racers, [a masterclass on how cars feel](https://gdcvault.com/play/1025383/Vehicle-Feel-Masterclass-Balancing-Arcade). A solid physical model first, then a lot of help on top.
 
-Could not be opened, so nothing here rests on them: the papers of Edelmann and Plöchl (2009) and Hindiyeh and Gerdes (2009, 2014), which are behind paywalls (we used the thesis); the later trail-braking paper of Velenis (a scan without text); the books of Milliken and Pacejka (only quoted second hand); the technique pages of a well-known driving simulator (they need a browser); the video of the Criterion talk.
+Could not be opened, so nothing here rests on them: the papers of Edelmann and Plöchl (2009) and Hindiyeh and Gerdes (2009, 2014), which are behind paywalls (we used the thesis); the later trail-braking paper of Velenis (a scan without text); the books of Milliken and Pacejka (only quoted second hand); the technique pages of a well-known driving simulator (they need a browser); the video of that masterclass.

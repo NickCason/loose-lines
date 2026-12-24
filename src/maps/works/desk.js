@@ -5,7 +5,7 @@ import { centre, dim, onRoad, ORANGE, RED, YELLOW } from './marks.js'
 import { LAND, LIP, M } from './road.js'
 
 const turnY = (g, x, y, z, fn) => g.at({ x, y, z, pitch: Math.PI / 2 }, fn) // a frame whose lathe axis points at the reader
-/** Spring bow compasses. Local +Z faces the reader; needle at x = -S, lead at x = +S, hinge at height H. */
+/** Spring bow compasses in one piece, for the tracks that somebody has drawn (src/maps/drawn/works.js); those that walk are in compasses.js. Local +Z faces the reader; needle at x = -S, lead at x = +S, hinge at height H. */
 export function compasses(w, S, H) {
   const g = w.s
   let id = 0
@@ -358,10 +358,9 @@ export function eraser(w) {
     )
   }
 }
-/** 30/60 set square standing across the road. Right angle at the origin, B wide, H high, border b. */
-export function setSquare(g, B, H, b) {
-  const D = 0.55,
-    L = Math.hypot(B, H),
+/** Set square standing across the road. Right angle at the origin, B wide, H high, border b, D half its thickness; and what it says in the other two corners. */
+export function setSquare(g, B, H, b, D = 0.55, angles = ['60°', '30°']) {
+  const L = Math.hypot(B, H),
     q = (B * H) / (B + H + L),
     k = (q - b) / q,
     i0 = [b, b],
@@ -424,8 +423,8 @@ export function setSquare(g, B, H, b) {
       g.text(t, x, y, z, 2, { ...YELLOW, w: 2.2, rank: 0 })
     },
     th = Math.atan2(H, B)
-  arc([B, 0], 8.5, Math.PI - th, Math.PI, '60°', B - 11.6, 1.6)
-  arc([0, H], 12, -Math.PI / 2, -th, '30°', 2.6, H - 15)
+  arc([B, 0], 8.5, Math.PI - th, Math.PI, angles[0], B - 11.6, 1.6)
+  arc([0, H], 12, -Math.PI / 2, -th, angles[1], 2.6, H - 15)
   g.path(
     [
       [3, 0, z],

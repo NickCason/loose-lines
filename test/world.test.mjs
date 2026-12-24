@@ -258,3 +258,41 @@ test('a sheet is the same drawing every time it is opened, and has no broken num
     assert.equal(hash(buildMap(sheet).data), hash(data), id)
   }
 })
+
+test('a trigger waits for its lap, and can blow things up and put up a ramp', async () => {
+  const { Movers } = await import('../src/race/movers.js'),
+    done = [],
+    solids = { broken: [], blast: (t, b) => done.push(['blast', +t.toFixed(2), b.r]) },
+    trigger = {
+      x: 0,
+      z: 0,
+      r: 5,
+      lap: 'last',
+      blast: { x: 0, z: 0, r: 6, after: 0.5 },
+      ramp: { x: 3, z: 0, yaw: 0, len: 8, w: 6, rise: 2 }
+    },
+    m = new Movers({ tex: new Float32Array(24 * 4), movers: [{ ids: [1], key: 'a', pivot: [0, 0, 0], trigger }] }, { touch() {} }, solids, {
+      a: () => {}
+    }),
+    car = { x: 1, y: 0, z: 1, speed: 9 }
+  m.ramps = { add: (r) => done.push(['ramp', +r.t0.toFixed(2), r.len]) }
+  for (let i = 0; i <= 480; i++) {
+    m.finale = i > 120
+    m.step(1 + i / 120, [car])
+  }
+  assert.deepEqual(done, [
+    ['ramp', 2.02, 8],
+    ['blast', 2.52, 6]
+  ])
+})
+test('a blast breaks what is weaker than it, near it, and UNDO puts it back', () => {
+  const { data, solids } = make(),
+    S = data.solids
+  let i = 1
+  while (!(S[i * 16 + 11] & 1) || S[i * 16 + 7] > 6 || S[i * 16 + 10]) i++
+  solids.blast(10, { x: S[i * 16], z: S[i * 16 + 1], r: 9, power: 6 })
+  assert.ok(solids.broken[i])
+  for (let j = 1; j < data.objects; j++) if (solids.broken[j] && !S[j * 16 + 10]) assert.ok(S[j * 16 + 7] <= 6, 'nothing stronger')
+  solids.rewind(9.9)
+  assert.equal(solids.broken[i], 0)
+})

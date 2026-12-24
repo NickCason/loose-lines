@@ -35,9 +35,10 @@ export class Directing {
     this.eye = new THREE.PerspectiveCamera(58, 1, 0.2, 1400)
     this.runner = new Chase(this.eye, S.ground, S.solids)
     this.runner.mode = S.chase.mode
+    this.runner.rough = S.chase.rough
     this.see = new Sight(S)
     this.cuts = [this.from]
-    for (let n = T.first + 1; n <= T.n; n++) if (T.raw(n, 7) & 2048) this.cuts.push(n / NOTE)
+    for (let n = T.first + 1; n <= T.n; n++) if (T.cutAt(n)) this.cuts.push(n / NOTE)
     this.cuts.push(this.to + 1e-3)
     this.job = this._prepare()
   }
@@ -156,7 +157,7 @@ export class Directing {
         this._span(t)
         R.snap(o)
       }
-      R.step(o, 1 / FPS / o.scale, aspect, { boost: o.boosting, jolt: o.jolt })
+      R.step(o, 1 / FPS / o.scale, aspect, { boost: o.boosting, jolt: o.jolt, high: this.S.tools.high(this.T.t0 + t) })
       const j = (i - warm) * 8
       if (j < 0) continue
       E.position.toArray(P, j)
@@ -168,7 +169,7 @@ export class Directing {
   /** For every note: which side the wheel camera sits on (the side the car slides to; it changes only for a real slide, and swings round behind), and how far out there is room. */
   *_sides() {
     const T = this.T,
-      k = T.C * 8 + 3,
+      k = T.mine + 3, // the slide angle
       n0 = T.first,
       N = T.n - n0 + 1,
       A = (this.side = new Float32Array(N)),
@@ -211,7 +212,7 @@ export class Directing {
     }
   }
   _wheel(t, C, front) {
-    const v = this.S.v[0],
+    const v = this.flip.v,
       f = clamp(t * NOTE - this.T.first, 0, this.side.length - 1),
       n = Math.floor(f),
       m = Math.min(this.side.length - 1, n + 1),
@@ -302,7 +303,7 @@ export class Directing {
     C.fov = clamp(38 - (h - 19) * 0.55, 26, 38)
   }
   _orbit(C, t) {
-    const v = this.S.v[0],
+    const v = this.flip.v,
       o = this.flip.look
     let r = 0
     for (let i = -3; i <= 3; i++) r += this._reach(t + i * 0.13, o.yaw, o.pitch, o.dist + this.tall * 3) / 7
@@ -565,7 +566,8 @@ export class Sight {
     this.seen = new Int32Array(S.data.objects)
     this.k = 0
   }
-  clear(ax, ay, az, bx, by, bz, over = 0) {
+  /** gone(i): true if thing i is no longer there. */
+  clear(ax, ay, az, bx, by, bz, over = 0, gone = null) {
     const dx = bx - ax,
       dy = by - ay,
       dz = bz - az,
@@ -586,7 +588,7 @@ export class Sight {
         const o = q * 16,
           y0 = D[o + 5],
           y1 = D[o + 6]
-        if (y1 - y0 < 0.6 || Math.max(D[o + 2], D[o + 3]) < 0.3) continue
+        if (y1 - y0 < 0.6 || Math.max(D[o + 2], D[o + 3]) < 0.3 || gone?.(q)) continue
         if (this._hits(ax - D[o], ay, az - D[o + 1], dx, dy, dz, D[o + 2], D[o + 3], y0, y1 > 4 + y0 ? y1 + over : y1, D[o + 4]))
           return false
       }

@@ -1,25 +1,31 @@
 // A whole session without a browser: the real cars, houses, people and page, and a renderer that draws nothing. For tests.
 import { Session } from '../src/race/session.js'
 import { buildMap } from '../src/kit/world.js'
+import { loadMap } from '../src/maps/index.js'
 import { MODS } from '../src/maps/list.js'
 export const blind = () => ({
   autoClear: true,
   render() {},
   setRenderTarget() {},
+  getRenderTarget: () => null,
   setClearColor() {},
   clear() {},
   clearDepth() {},
   initTexture() {},
+  getContext: () => ({ flush() {} }),
   getDrawingBufferSize: (v) => v.set(1280, 720),
   getSize: (v) => v.set(1280, 720),
   getPixelRatio: () => 1,
   setPixelRatio() {},
   setSize() {},
+  setViewport() {},
+  setScissor() {},
+  setScissorTest() {},
   info: { render: { calls: 0, triangles: 0 } }
 })
 const built = new Map()
 export async function open(id, opt = {}) {
-  const map = (await MODS[id]()).default
+  const map = await loadMap(id)
   if (!built.has(id))
     built.set(id, () => {
       const { data } = buildMap(map)

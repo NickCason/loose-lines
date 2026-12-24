@@ -43,9 +43,27 @@ const MARK = {
   nib: 'M8 15.4 Q7 12.4 4 8.4 Q3 4.8 5.2 1.2 L10.8 1.2 Q13 4.8 12 8.4 Q9 12.4 8 15.4Z',
   lap: 'M4 15.4 L4 1.4 L13 4.4 L4 7.8',
   undo: 'M5.8 2 L2 5.8 L5.8 9.6 M2.2 5.8 L10 5.8 Q14 5.8 14 9.8 Q14 13.8 9.6 13.8 L6 13.8',
-  finish: 'M3.2 15.4 L3.2 1.2 L13.8 1.2 L13.8 8.8 L3.2 8.8 M6.8 1.2 L6.8 8.8 M10.3 1.2 L10.3 8.8 M3.2 5 L13.8 5'
+  finish: 'M3.2 15.4 L3.2 1.2 L13.8 1.2 L13.8 8.8 L3.2 8.8 M6.8 1.2 L6.8 8.8 M10.3 1.2 L10.3 8.8 M3.2 5 L13.8 5',
+  gold: 'M8 1.6 A6.4 6.4 0 1 0 8.1 1.6Z M8 5.2 A2.8 2.8 0 1 1 7.9 5.2Z',
+  plane: 'M.8 8.4 L15.2 1.4 L11 14.4 L7.2 9.9Z M7.2 9.9 L15.2 1.4 M7.2 9.9 L6.9 14.2 L9 12',
+  tool: 'M1.6 14.6 L2.9 10.2 L11.2 1.8 L14.4 5 L6 13.4Z M9.4 3.6 L12.6 6.8 M2.9 10.2 L6 13.4',
+  flood: 'M.8 14.8 Q2.2 3 9.2 2.4 Q15.2 2.6 15 8.4 Q12.8 5.4 10.6 7.2 Q9 9 10.8 11.6 Q12.6 14 15.4 14.8Z'
 }
-const FULL = new Set(['smash', 'nib']),
+/** What wakes on the last lap, on every sheet another one. */
+const GIANT = {
+  porto:
+    'M2.6 13.6 Q1.2 6.4 2.8 1.6 L6.2 4.4 Q8 3.8 9.8 4.4 L13.2 1.6 Q14.8 6.4 13.4 13.6 Q8 16 2.6 13.6 M5.6 8 L5.8 9 M10.4 8 L10.2 9 M7 11.4 L8 12.2 L9 11.4',
+  sumi: 'M1 14.6 Q1.6 8.4 4.6 9.4 Q7.4 11.6 9.4 10.4 Q11.4 8.6 9.2 6.6 L6.4 5.2 Q7.8 3.2 10.4 3.4 L11.6 .8 L12.8 3.6 L15.4 2.6 L14 6 Q15.4 11.6 11 14 Q8.4 15.2 6 14.2',
+  works: 'M8 4 L2.8 15.2 M8 4 L13.2 15.2 M8 .8 L8 4 M4.6 10.8 Q8 13 11.4 10.8',
+  blackout:
+    'M3.6 8.8 Q2.4 1.4 8 1.4 Q13.6 1.4 12.4 8.8 Q12.6 12 15.2 12.8 M3.6 8.8 Q3.4 12 .8 12.8 M6.4 9.4 Q6.6 13 4.6 15.2 M9.6 9.4 Q9.4 13 11.4 15.2 M6.2 5.4 L6.3 6.6 M9.8 5.4 L9.7 6.6',
+  margins:
+    'M1 14.6 L11.6 14.6 Q14.4 14 14.2 9.4 L12.8 6.8 M14.2 9.4 L15.4 6.8 M10.8 14.4 Q12.4 9.6 9.4 6.8 Q5.8 4.4 3 7.6 Q1 11.2 4 13.2 Q7.6 14 8 10.8 Q7.6 8.8 5.6 9.6',
+  quiet:
+    'M.9 9.6 Q1.4 4.8 6.8 5 Q11.2 5.6 12.6 9.4 Q13.2 7 12.8 5 L10.4 3 M12.8 5 L15.4 3.4 M.9 9.6 Q4.6 14 9.8 12.8 Q12.2 12 12.6 9.4 M4.2 8 L4.4 9',
+  issue: 'M.9 11.6 Q8 15.4 15.1 11.6 M3.8 12.4 L4.6 4.4 Q6.4 2 8 3.6 Q9.8 2 11.4 4.4 L12.2 12.4 M4.2 9.2 Q8 11.2 11.8 9.2'
+}
+const FULL = new Set(['smash', 'nib', 'gold', 'flood']),
   ico = (d, cls = '') =>
     `<svg ${NS} viewBox="0 0 32 32" class="ico ${cls}" aria-hidden="true"><path class="back" d="${d}"/><path class="pen" d="${d}"/></svg>`
 
@@ -80,7 +98,7 @@ export class FlipBook {
     d.setAttribute('aria-label', 'Flip-book')
     this.play = T('play', 'play', () => this.toggle(), 'Play or pause')
     this.slow = button(
-      `<b class="ratio on">1:1</b><span class="l on">scale</span>`,
+      `<b class="ratio on">1:1</b><span class="l on">speed</span>`,
       () => {
         this.poke()
         this.slower()
@@ -92,7 +110,7 @@ export class FlipBook {
     const A = el('div', 'acts'),
       B = el('div', 'acts')
     A.append(
-      T('last', 'last', () => this.jump(-1), 'The good moment before'),
+      T('last', 'before', () => this.jump(-1), 'The good moment before'),
       this.play,
       T('next', 'next', () => this.jump(1), 'The next good moment')
     )
@@ -283,11 +301,12 @@ export class FlipBook {
       H = this.lane.clientHeight || 15,
       S = H,
       X = (t) => ((t - F.from) / Math.max(0.1, F.to - F.from)) * W,
+      { map } = this.ui.game.session,
       used = []
     let a = '',
       b = ''
     for (const m of [...F.marks].sort((p, q) => q.w - p.w)) {
-      const d = MARK[m.what]
+      const d = m.what === 'giant' ? GIANT[map.id] : MARK[m.what]
       if (!d) continue
       const x = clamp(X(m.t), S / 2, W - S / 2)
       if (used.some((u) => Math.abs(u - x) < S * 1.02)) {

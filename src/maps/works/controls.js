@@ -453,7 +453,7 @@ export function hook(w) {
     mv(
       w,
       'hook',
-      { name: 'hook block', p: { a: 0.66, w: Math.sqrt(9.81 / L) }, hit: { at: [152, 1.5, HZ], r: 0.75, h: 1.7, kind: 'bell' } },
+      { name: 'hook block', p: { a: 0.66, w: Math.sqrt(9.81 / L) }, hit: { at: [152, 1.5, HZ], r: 0.75, h: 1.7, kind: 'bell', swat: { push: 8, up: 1.8, spin: 1.2, keep: 0.8, rest: 1.6 } } }, // a shove, not a wall
       () => {
         for (const q of [-0.25, 0.25]) for (const k of [-0.2, 0.2]) g.line([q, 0, k], [q, -L + 1.6, k * 2], { ...OUT, over: 0 })
         g.box(0, -L + 0.1, 0, 0.95, 1.6, 1.5, 'amber', { ...F, pen: { ...OUT, w: 2.6 }, base: true })

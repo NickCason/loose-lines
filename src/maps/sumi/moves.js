@@ -73,7 +73,7 @@ export const axes = (x, y) => {
 }
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 /** Fill o with the move that takes a part drawn at p.P, turned by p.q, to X turned by q. */
-const put = (o, p, { X, q }) => {
+export const put = (o, p, { X, q }) => {
   const e = euler(mul(q, inv(p.q)))
   o.x = X[0] - p.P[0]
   o.y = X[1] - p.P[1]
@@ -90,7 +90,7 @@ const about = (o, n, a) => {
   o.pitch = e.pitch
   o.roll = e.roll
 }
-const AWAY = -900 // where things wait that are not on stage
+export const AWAY = -900 // where things wait that are not on stage
 /** Integral of smooth(0, 1, x) */
 const ismooth = (x) => (x <= 0 ? 0 : x >= 1 ? x - 0.5 : x * x * x - (x * x * x * x) / 2)
 
@@ -220,7 +220,7 @@ function feather(t, s, p, o) {
 
 // ---- the toad: asleep with one eye. The first time the field comes by, it leaps; after that it only looks
 const LAP1 = 142
-/** p: A and B = [x, y, z, yaw] before and after the leap, S = half its width */
+/** p: A and B = [x, y, z, yaw] before and after the leap, S = half its width, croak: how full its cheeks are, 0 to 1 */
 export function toadPose(k, t, s, p) {
   const { A, B, S } = p,
     first = t - max(0, s) < LAP1,
@@ -234,7 +234,7 @@ export function toadPose(k, t, s, p) {
     O = [lerp(A[0], B[0], u), lerp(A[1], B[1], u) + 38 * u * (1 - u) + (0.05 * br - 0.12 * squat - 0.1 * land) * S, lerp(A[2], B[2], u)]
   if (k === 'body') return { X: O, q }
   if (k === 'throat') {
-    const f = br * br * (1 - air) + 0.9 * land
+    const f = br * br * (1 - air) + 0.9 * land + 1.5 * (p.croak || 0)
     return { X: add(O, turn(q, [0, (0.17 - 0.03 * f) * S, (0.52 + 0.17 * f) * S])), q }
   }
   if (k === 'lid') {

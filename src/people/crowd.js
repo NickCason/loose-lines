@@ -1,4 +1,4 @@
-import { clamp, hash2, rng } from '../core/math.js'
+import { clamp, hash2, nearest, rng } from '../core/math.js'
 import { Actors, capture } from '../ink/actors.js'
 import { drawFigure, WARDROBE } from './figures.js'
 
@@ -10,6 +10,7 @@ const POSE = { stand: 0, walk: 1, wave: 2, sit: 3, work: 4, cheer: 8 },
 export class Crowd {
   constructor(page, data, map, ground) {
     this.ground = ground
+    this.people = 1
     this.log = []
     this.events = []
     const looks = { ...WARDROBE, ...map.figures },
@@ -18,7 +19,7 @@ export class Crowd {
         model: capture((g) => (looks[k].draw || drawFigure)(g, looks[k]), map.pal || {}, 5),
         count: data.people.filter((p) => (looks[p.kind] ? p.kind : 'stroller') === k).length
       }))
-    this.actors = new Actors(page, models, { critter: map.puppet }) // a map may bring its own kind of people: figures.x.draw, and puppet { piv, pose } for how they move
+    this.actors = new Actors(page, models, { pose: map.puppet }) // a map may bring its own kind of people: figures.x.draw, and puppet, which moves them as person() in figures.js moves these
     const n = kinds.map(() => 0),
       r = rng(77)
     this.list = data.people.map((p, id) => {
@@ -79,7 +80,6 @@ export class Crowd {
         A.set(m, k++, [p.x, p.y, p.z, p.yaw], [p.st, p.t, p.ph, p.sc], [p.vx, p.vy, p.vz, p.seed])
       }
       A.count(m, k)
-      if (k) A.flush(m)
     })
   }
   _put() {
@@ -111,11 +111,11 @@ export class Crowd {
     p.y = this.ground.land(p.x, p.z)
     p.yaw = Math.atan2((b[0] - a[0]) * (back ? -1 : 1), (b[1] - a[1]) * (back ? -1 : 1))
   }
-  /** cars[0] is the player. */
+  /** The first car is the player's; with two people (this.people) the first two. */
   step(time, cars) {
-    const c0 = cars[0]
     for (const p of this.list) {
-      const dx0 = p.x - c0.x,
+      const c0 = nearest(cars, this.people, p.x, p.z),
+        dx0 = p.x - c0.x,
         dz0 = p.z - c0.z,
         d2 = dx0 * dx0 + dz0 * dz0
       if (d2 > 14400) {
@@ -165,11 +165,11 @@ export class Crowd {
           if (diving && time - p.t > 0.15 && time - p.t < 0.5 && hash2(p.id, 3) < 0.35) continue
           p.home ||= [p.x, p.y, p.z]
           const j = hash2(p.id, (time * 10) | 0)
+          this._set(p, HIT, time) // first the note, then the move: UNDO and the flip-book put them back to where the dive began
           if (diving) {
             p.x += p.vx * kk
             p.z += p.vz * kk
           }
-          this._set(p, HIT, time)
           p.vx = c.vx * (0.42 + 0.2 * j) + co * lx * 2
           p.vy = 5 + c.speed * 0.13 + j * 2
           p.vz = c.vz * (0.42 + 0.2 * j) - s * lx * 2
@@ -197,9 +197,54 @@ export class Crowd {
           p.yaw = Math.atan2(p.vx, p.vz)
           this._put(p)
           this.events.push({ type: 'dive', x: p.x, y: p.y + 1.9, z: p.z, by: k })
-        } else if (k === 0 && p.st === 0 && d2 < 700 && (c.slide || c.speed > 30) && hash2(p.id, 9) < 0.6)
+        } else if (c === c0 && p.st === 0 && d2 < 700 && (c.slide || c.speed > 30) && hash2(p.id, 9) < 0.6)
           this._set(p, 8, time, time + 2.2 + p.nerve * 2)
       }
+    }
+  }
+  /** Somebody hoots. Whoever is in the way ahead makes room in good time; the others look up and wave. */
+  honk(time, c) {
+    const s = Math.sin(c.yaw),
+      co = Math.cos(c.yaw),
+      far = Math.max(16, c.speed * 1.5)
+    for (const p of this.list) {
+      const dx = p.x - c.x,
+        dz = p.z - c.z,
+        f = dx * s + dz * co,
+        l = dx * co - dz * s
+      if (f < -8 || f > far || Math.abs(l) > 16 || Math.abs(p.y - c.y) > 3 || (p.st >= FLEE && p.st <= HIT)) continue
+      if (f > 1 && Math.abs(l) < 3) {
+        const side = (l >= 0 ? 1 : -1) * (4.5 + p.nerve * 3)
+        this._set(p, DIVE, time)
+        p.vx = co * side
+        p.vz = -s * side
+        p.yaw = Math.atan2(p.vx, p.vz)
+      } else if (p.st === POSE.stand) this._set(p, POSE.wave, time, time + 1.4 + p.nerve * 1.6)
+    }
+  }
+  /** Something nice has happened at x z: whoever stands there throws up their arms. */
+  cheer(time, x, z, r) {
+    for (const p of this.list)
+      if ((p.st === POSE.stand || p.st === POSE.wave) && Math.hypot(p.x - x, p.z - z) < r)
+        this._set(p, POSE.cheer, time, time + 1.6 + p.nerve * 2)
+  }
+  /** Something enormous puts a foot down at x z: whoever is near jumps away from it, and those behind them throw up their arms. */
+  scatter(time, x, z, r = 20) {
+    for (const p of this.list) {
+      const dx = p.x - x,
+        dz = p.z - z,
+        d = Math.hypot(dx, dz) || 1
+      if (d > r * 2 || (p.st >= FLEE && p.st <= HIT)) continue
+      if (d > r) {
+        if (p.st === POSE.stand) this._set(p, POSE.cheer, time, time + 1.6 + p.nerve * 2)
+        continue
+      }
+      const v = 6 + p.nerve * 5
+      this._set(p, DIVE, time)
+      p.vx = (dx / d) * v
+      p.vz = (dz / d) * v
+      p.yaw = Math.atan2(p.vx, p.vz)
+      this._put(p)
     }
   }
   rewind(t) {

@@ -61,6 +61,11 @@ export default defineConfig(({ command }) => {
       target: 'es2022',
       chunkSizeWarningLimit: 1500,
       copyPublicDir: false, // offline() puts every file where it belongs
+      // Code that is needed later is asked for when it is needed, not announced beforehand: Safari takes an announced file that did not come for the file itself, and then nobody gets into that sheet until the window is shut. (Only the museum is announced. It is wanted at once.)
+      modulePreload: {
+        resolveDependencies: (file, deps, { hostType }) =>
+          hostType === 'html' || /\/(door|hall|gallery)-/.test(file) ? deps : deps.filter((f) => f.endsWith('.css'))
+      },
       rollupOptions: { output: { manualChunks: (id) => (id.includes('node_modules/three') ? 'three' : undefined) } }
     },
     worker: { format: 'es' },

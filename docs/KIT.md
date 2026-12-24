@@ -16,6 +16,9 @@ export default {
   height: (x, z, q) => y,                            // natural land. q = nearest road { d, w, y, s, dist }. The land is blended to the road by itself (shoulder 2.2 m, blend 12 m: `shoulder`, `blend` override)
   surface: (x, z, q) => 'grass',                     // kind of ground beside the road; 'water' is water: keep it flat, below the road, and put a quay wall or bank at its edge
   figures: { waiter: { top: 0xffffff, apron: 0x333344, hold: 'tray' }, … },      // who lives here (options: src/people/figures.js)
+  narrator: (session) => new Narrator(session, LINES, (x, z) => 'name of the place'), // optional: somebody who remarks on how you drive (src/race/narrator.js; lines: src/maps/issue/lines.js)
+  burst: { r: 36, sound: 'press' },                  // optional: the first slide of every lap colours this many metres around you at once
+  sunAt: (x, z) => [0.5, 0.7, -0.4],                 // optional: another hour in every corner of the map: where the light comes from there
   build(w) { … }                                     // draw everything
 }
 ```
@@ -55,6 +58,19 @@ movers: { swing: (t, since, p, o) => { if (since >= 0) o.roll = Math.sin(since *
 ```
 Several objects can move as one (`w.mover([a, b, c], …)`). Leave `trigger` out for things that always move; `trigger.again` re-arms it after so many seconds; `any: true` lets rivals set it off too. `hit` makes a moving thing solid: with `hp` it can be smashed, without it cars bounce off. A moving thing casts no shadow. `trigger.slide: true` fires only while the car is sliding. `trigger.sound` is any of: wood stone glass metal paper cloth foliage water bell fruit flutter meow purr blot motor relay barrier steam splash creak thud cheer taiko chime toll stamp sharpen woof monster roar rocket lala (`toll` rings for six swings and keeps time with `Math.sin(since * 3)`); `trigger.after: 1.6` lets the sound come that many seconds late, when the diver reaches the water. `beat: { every: 12, at: 3, sound: 'blot', r: 75 }` on a mover makes a sound by the clock for whoever is within r metres. Up to about 100 movers per map, if most have a short `range` (at most about 60 moving at once).
 `g.material('mist', () => g.quad(a, b, c, d, 0xffffff, { shard: 99, tone }))` lays a soft bank of haze over everything behind it, pen lines included (quads only, edges fade by themselves; tone -1 none, 0 half, 1 full; no `line` calls). It may drift on a mover.
+**Something enormous** has many parts and many moods. Tools for that (Porto's cat uses all of them: `src/maps/porto/plan.js`, `hunt.js`, `cat.js`):
+- `w.cue('name', trigger)` is a trigger with nothing to move. Every mover function gets the movers as a fifth thing, so a hundred parts can ask when it went off: `(t, since, p, o, M) => M.cues.name.at` (-1: not yet). `M.me` is where the player's car is, for eyes that follow it. Compute the whole pose once per `t` and let every part take its piece.
+- `trigger.then: [{ after, x, y, z, sound, blast, ramp, stomp, punch, shout: { text, size, color }, reach }]` is a list of things that happen on time. `stomp: 0..1` is a foot coming down: cars hop, people scatter, birds leave, dust, a jolt, colour in the paper. `reach`: metres at which a noise fades.
+- `trigger.keep: true` with `again` lets a trigger go off anew without ever being off. `lap: 'bell'` is one lap before the last, for whatever needs a run-up. `unless: 'name'`: not any more once that cue has gone off. `h`: how far above or below `y` a car may be.
+- `hit: { at, to, r }` is a long bar from `at` to `to`, smooth all the way, so that a car slides along it and catches nowhere (a row of round ones has notches, and cars get stuck in them). `slip: 9`: its skin creeps from one end to the other, so many metres a second, and takes along whoever leans on it (the War Snail's skirts, `src/maps/margins/snail.js`).
+- `hit.swat: { push, up, spin, keep }` is the pat of a paw: once, in the direction the paw is moving, and then the car is let go. `trigger.toy` plays with a rival (see `_carry` in `src/race/movers.js`).
+- `trigger.toy: { after, near, x, z, as }` hands a rival over to one of your own mover functions, which says where it is until it lets go (the compasses of The Works pick up a pencil: `held` in `src/maps/works/giant.js`).
+- `wait: [cue, from, to]` on a mover: it only moves between so many seconds after that cue. Before and after it costs nothing, so a hundred things may lie in wait for the last lap.
+- `movers.fire(name, t)` sets off a cue from outside. Lightning does it: a map with a cue called `struck` notices when its `rod` is hit. So does a chain that is cashed in: `flood` goes off when its colour starts to run down the street.
+- `w.deck({ x, z, yaw, len, w, y0, y1, on, bounce })` is a roof, a plank or an awning to drive on.
+- Something that flies round the whole sheet needs one curve and one timetable, and no script of who does what when: the cues on the road only set its watch (`way`, `timetable`, `watch` in `src/maps/sumi/flight.js`). It is never early for the slow, never late for the quick, and never missing for whoever took a short cut past a cue. Its body is one mesh that its own shader bends along that curve, read from a texture (`src/maps/sumi/dragon.js`): 160 metres of dragon, and no vertex is ever moved by the processor.
+- Its shadow: `page.u.uGiant` is eight circles (x, z, radius) on the ground. A radius below 0 is no circle, and without the first there is no shadow.
+
 `w.flock({ kind: 'gull'|'pigeon'|'crow'|'swallow'|'crane'|'bat', x, z, r, n, scare: 13 })` puts birds on the ground (or on perches: `roost: [[x,y,z], …]`: roof ridges, wires, masts); they burst into the air when a car or a crash comes near, circle, and come home. `flying: true, y, wide` for birds that never land.
 `w.nib(x, z, y?)` hides a gold pen nib: exactly five per map, each in a place that takes some finding or some nerve (on a roof reached by a jump, inside a building, behind a waterfall, down an alley off the track).
 
@@ -79,8 +95,21 @@ Several objects can move as one (`w.mover([a, b, c], …)`). Leave `trigger` out
 
 ## Theme
 Fields of `DEFAULT_THEME` (src/ink/page.js): `medium` (0 pen and watercolour, 1 brush and ink, 2 blueprint), `sun` direction, `paper ink dry shade haze glow skyTop skyLow` colours, `hatch: [gap px, line px, amount, wobble]`, `wash: [strength, whites, granulation, dryness]`, `fog: [start, end]` metres, `line` (pen weight factor), `bleed`, `edge`, `grain`,
-`vignette`, `surf` (ground colours), `road: [edges, centre line 0/1, …]`, `accents` (coloured pencils 1 to 7 for `ink({ color })`), `ridge: [[base, height, bumps, seed] …]` up to five distant ridges, back to front (values are the sine of the elevation: 0.1 is about 6 degrees), `ridgeCol`, `ridgeDir: [azimuth of the middle, width, softness]` in radians (azimuth 0 = +Z, +π/2 = +X; width 7 = all round), `disc: false` to leave out the brush sheet's own sun.
-The shaders in `src/ink` are shared by all maps.
+`vignette`, `surf` (ground colours), `road: [edges, centre line 0/1, …]`, `accents` (coloured pencils 1 to 7 for `ink({ color })`), `ridge: [[base, height, bumps, seed] …]` up to five distant ridges, back to front (values are the sine of the elevation: 0.1 is about 6 degrees), `ridgeCol`, `ridgeDir: [azimuth of the middle, width, softness]` in radians (azimuth 0 = +Z, +π/2 = +X; width 7 = all round), `disc: false` to leave out the brush sheet's own sun, `stain`: what a slide throws at the car (`wash`, `wax`, `dust`, `leaf`, `dots`, `glow`, or `{ kind, colours }`; src/car/stains.js. Left out, it is what the medium is made of).
+The shaders in `src/ink` are shared by all maps. A map that wants to look like nothing before it brings a style of its own: [INK.md](INK.md).
+
+## Moods: the same sheet at night, in the rain, under snow
+```js
+import { PEN } from '../weather/presets.js'          // ready-made ones: PEN, BRUSH, BLUEPRINT, CRAYON, by medium
+moods: {
+  rain: PEN.rain,
+  night: { ...PEN.night, name: 'Festa', line: 'One dry sentence for the menu.', build: lanterns }
+}
+```
+`game.open(id, mode, { mood: 'night' })` opens one; without it the sheet is what it always was. `today: 'rain'` beside `moods` makes it the way the map opens when nobody asks.
+Weather needs nothing from you. Night needs lamps: every `material('window')` and `material('lamp')` shines by itself, in its own colour, throws light on road and walls, stands in the wet street upside down, and goes out when it breaks. `build(w)` of a mood draws more, after your own build and only in that mood; `src/weather/build.js` has lanterns on strings (`string`, or `festoon` for a whole stretch of road; `festa` finds room by itself, on any road, and is what `PEN.night` brings along) and on the water (`afloat`). Paper and cloth that hang higher than three metres sway by themselves.
+`dark: { at: [azimuth, height, size], lit, shade, top, low, sea, … }` moves the moon and mixes the wash (`src/weather/night.js`), `rod: [x, y, z]` is something for lightning to strike (it may walk about; when it is hit, the cue `struck` goes off, if the map has one), `launch: [[x, z], …]` where the fireworks go up, `plan` lets the weather change while you drive (`src/weather/forecast.js`).
+Something that throws no shadow, like a string across the road: `g.object({ …, shade: false }, …)`.
 
 ## Budget
 At most 330 000 vertices, 130 000 strokes, 6 000 objects; under 260 000 triangles visible in the worst view. Put the detail where the car passes, not behind.

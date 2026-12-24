@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { buildMap } from './kit/world.js'
 import { Page } from './ink/page.js'
+import { hasten, WINDOWS } from './ink/quick.js'
 import { loadMap } from './maps/index.js'
 const Q = new URLSearchParams(location.search),
   id = Q.get('map') || 'test',
@@ -62,6 +63,7 @@ log(
 const canvas = document.getElementById('c'),
   dpr = +(Q.get('dpr') || Math.min(2, devicePixelRatio)),
   gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+if (WINDOWS) hasten(gl.getContext())
 gl.debug.onShaderError = (g, p, v, f) => {
   for (const s of [v, f]) {
     const m = g.getShaderInfoLog(s)

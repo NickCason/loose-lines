@@ -1,8 +1,10 @@
-// node tools/mapcheck.mjs <id> : is this map fair, legal and light enough?
+// node tools/mapcheck.mjs <id>[:mood] : is this map fair, legal and light enough? For a drawn track, its id is what follows #track= in the address.
 import { buildMap } from '../src/kit/world.js'
 import { Road } from '../src/core/road.js'
-const id = process.argv[2],
-  map = (await import(`../src/maps/${id}.js`)).default,
+import { find } from '../src/maps/list.js'
+import { dress } from '../src/weather/moods.js'
+const [id, mood] = process.argv[2].split(':'),
+  map = dress(await find(id), mood),
   bad = [],
   warn = []
 let t = performance.now()

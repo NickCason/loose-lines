@@ -237,3 +237,4 @@ export function door(w) {
     Z1 + 14
   )
 }
+export { knob, letter }

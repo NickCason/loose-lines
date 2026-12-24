@@ -13,6 +13,13 @@ export const wrapPi = (a) => {
   return (a < 0 ? a + TAU : a) - Math.PI
 }
 
+/** Whichever of the first n of these is nearest to x z. */
+export function nearest(list, n, x, z) {
+  let best = list[0]
+  for (let i = 1; i < n; i++) if (Math.hypot(list[i].x - x, list[i].z - z) < Math.hypot(best.x - x, best.z - z)) best = list[i]
+  return best
+}
+
 /** Seeded random numbers. r() in 0..1, plus the helpers map builders reach for. */
 export function rng(seed = 1) {
   let a = typeof seed === 'string' ? hashStr(seed) : (seed * 2654435761) >>> 0

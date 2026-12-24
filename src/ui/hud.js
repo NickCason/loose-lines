@@ -7,6 +7,10 @@ import { area, box, brush, clock, dress, DRAW, el, line, loop, num, rnd, streaks
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
   NS = 'xmlns="http://www.w3.org/2000/svg"'
 const WORDS = { 2: 'loose', 4: 'looser', 6: 'very loose', 8: 'freehand', 10: 'off the page' }
+/** Which of the small words are the great ones. */
+const RANK = { gold: 1, big: 2 }
+/** Below this height (px) a picture has room for one small word at a time: half a phone that lies on its side. */
+export const LOW = 270
 const NEXT = [
   [10000, 'revise'],
   [28000, 'as noted'],
@@ -147,7 +151,7 @@ export class Hud {
     this.held(0)
     this.ahead = null
     this.told = 0
-    this.blank = !(S.ghost?.first || S.ghost?.flying)
+    this.blank = !(S.ghost?.guest || S.ghost?.first || S.ghost?.flying)
     this.line = null
     clearTimeout(this.wipe)
     for (const i of this.$.six) i.className = ''
@@ -167,18 +171,19 @@ export class Hud {
   }
   /** How much a chain may swell: a phone on its side has little sky above the ring, a phone held upright little width. */
   fit() {
-    const W = innerWidth,
-      H = innerHeight,
-      tall = H > W,
-      R = (e) => e.getBoundingClientRect()
+    const { W, H, tall, slim } = this.ui,
+      { tl, tr } = this.$
     this.grow = tall ? 0.036 : 0.032
-    const l = R(this.$.tl).right,
-      r = R(this.$.tr).left
-    this.room = tall ? W - 46 : W - 2 * Math.max(l, r > 0 ? W - r : 0, 60) - 30
+    const l = tl.offsetLeft + tl.offsetWidth,
+      r = tr.offsetLeft
+    this.room = tall ? W - 46 : slim ? W - 94 : W - 2 * Math.max(l, r > 0 ? W - r : 0, 60) - 30
     this.short = W < 760
+    this.narrow = W < 620 || (tall && this.short) // no room beside the car: see _alone
+    this.low = H < LOW
     this.wide = ''
     this.em = parseFloat(getComputedStyle(this.el).fontSize) || 16
     this.sem = parseFloat(getComputedStyle(this.$.swing).fontSize) || 24
+    this.under = this.$.mid.offsetTop + this.$.chain.offsetTop + (slim ? 7 : 10) * this.em // below the number at its largest, its strokes, and the word for how loose it is
   } // the only place that asks the page for sizes: when a drive opens, when the count starts, when the window changes
   // ---- once a frame
   frame(dt, S) {
@@ -207,8 +212,12 @@ export class Hud {
       this.set('cv', Math.round(cv * 400), () => {
         $.share.style.transform = `translateX(${(clamp(cv, 0.004) - 1) * 100}%)`
       })
-      if (S.mode === 'free') this.text('pos', pc + '%')
-      if (S.mode === 'race') {
+      if (S.shares && S.mode !== 'race') {
+        // two crayons on one page (src/race/duo.js): how much of it is yours
+        this.text('pos', Math.round(S.shares.share(S.me) * 100) + '%')
+        this.text('lap', 'yours')
+      } else if (S.mode === 'free') this.text('pos', pc + '%')
+      else if (S.mode === 'race') {
         if (
           this.set('place', S.pos, () => {
             $.pos.textContent = S.pos
@@ -239,7 +248,7 @@ export class Hud {
     if (n % 8 === 5) {
       const q = this.ui.game.set.seen
       if (S.mode === 'trace' && !this.told) this.begin(S)
-      if (this.note || !(q.steer && q.drift && q.gold && q.shoot)) this.coach(S)
+      if (S.people < 2 && (this.note || !(q.steer && q.drift && q.gold && q.shoot))) this.coach(S)
     }
     if (n % 3 === 1) this.clock(S, dt * 3)
     this.chain(dt, S, calm)
@@ -268,13 +277,15 @@ export class Hud {
   // ---- tracing paper: alone against your own best lap
   beat(S) {
     const b = S.ghost?.best
-    return b ? 'to beat ' + clock(b, 2) : 'nothing to trace'
+    return b ? (S.ghost.guest?.who || 'to beat') + ' ' + clock(b, 2) : 'nothing to trace'
   }
   /** Said once, a second after GO. */
   begin(S) {
     if (S.raceT < 0.8) return
     this.told = 1
-    if (S.ghost?.best == null) this.hint('nothing to trace yet.<br>draw one lap', 5)
+    const g = S.ghost?.guest
+    if (g?.flying) this.hint(`${g.who || 'they'} will show you round.<br>the next lap counts`, 5)
+    else if (S.ghost?.best == null) this.hint('nothing to trace yet.<br>draw one lap', 5)
   }
   /** A few words in pencil, for s seconds, and what comes after them; '' takes them away, and what would have come. */
   hint(text, s = 4, then = null) {
@@ -324,13 +335,19 @@ export class Hud {
     const L = this.line,
       last = S.done
     this.line = null
-    this.scrap(clock(time, 2), L ? (L.up ? signed(L.d) + ', best line yet' : signed(L.d)) : 'your line', L ? L.up : null, 3000)
+    const g = S.ghost?.guest
+    this.scrap(
+      clock(time, 2),
+      L ? signed(L.d) + (L.up ? ', ' + (g ? 'quicker than ' + (g.who || 'theirs') : 'best line yet') : '') : 'your line',
+      L ? L.up : null,
+      3000
+    )
     this.ui.sound(L?.up ? 'star' : 'lap')
     clearTimeout(this.wipe)
     this.wipe = setTimeout(() => {
       for (const i of this.$.six) i.className = ''
     }, 1500)
-    if (!L && !last) this.hint('that is your line.<br>now beat it', 4.5)
+    if (!L && !last) this.hint(g ? `now beat ${g.who || 'it'}` : 'that is your line.<br>now beat it', 4.5)
   }
   /** UNDO: sixths that have been taken back are blank again. */
   undone(S) {
@@ -404,7 +421,7 @@ export class Hud {
     if (!A || S.raceT < 2 || S.done || S.phase !== 'race') return
     for (let i = 1; i < now.length; i++)
       if (A[i] !== now[i]) {
-        const g = GRADES[i - 1]?.[this.short ? 'id' : 'name'] || 'someone',
+        const g = i < S.people ? 'the other one' : GRADES[i - S.people]?.[this.short ? 'id' : 'name'] || 'someone',
           up = !now[i]
         this.told = 1.7
         this.text('lap', up ? 'past ' + g : g + ' came by')
@@ -472,8 +489,10 @@ export class Hud {
         if (!c.slide && age > 1.2) done()
         return
     }
-    if (!seen.steer && S.raceT > 0.7)
+    const hall = S.mode === 'hub' // no clock runs there, and nobody needs to know more than how to steer
+    if (!seen.steer && (hall ? S.walked === 1 && !S.tour && this.t > 1 : S.raceT > 0.7))
       return show('steer', thumbs ? 'slide this thumb<br>to steer' : pad ? 'left stick steers' : 'arrows steer.<br>up is go')
+    if (hall) return
     const near = () => [20, 32, 44].reduce((m, d) => Math.max(m, Math.abs(S.road.at(c.s + d, 0, (this.rq ||= {})).k)), 0) > 0.021
     if ((!seen.drift || (!seen.gold && !c.slide)) && c.speed > 15 && near())
       return show('drift', `hold ${thumbs ? 'DRIFT' : pad ? 'A' : 'SPACE'}<br>until the ring turns gold`, 6)
@@ -550,7 +569,7 @@ export class Hud {
     this.vs += 3
     const m = Math.min(n, g.length) - 1,
       used = Math.floor(m / 5) * 52 + (m % 5 < 4 ? (m % 5) * 10 + 14 : 48)
-    g[0].parentNode.style.transform = innerHeight > innerWidth ? '' : `translateX(${((1 - used / 156) * 100).toFixed(1)}%)`
+    g[0].parentNode.style.transform = this.ui.tall || this.ui.slim ? '' : `translateX(${((1 - used / 156) * 100).toFixed(1)}%)`
   } // on a wide screen the strokes stand against the number
   mult(m) {
     this.vs += 7 + m * 0.5
@@ -582,7 +601,7 @@ export class Hud {
     s.lastChild.textContent = m > 1 ? `${num(p)} × ${m}` : ''
     this.wait = big ? 0.86 : 0.6
     s.getAnimations().forEach((a) => a.cancel())
-    this.ui.sound(big ? 'stamp' : 'tick')
+    this.ui.sound(big ? 'bank' : 'tick')
     const T = (y, r, k) => `translate(-50%,${y}) rotate(${r}deg) scale(${k})`
     s.animate(
       [
@@ -637,8 +656,7 @@ export class Hud {
   }
   // ---- words thrown up by the world
   pop({ text, points, x, y, z, kind }, S) {
-    const W = innerWidth,
-      H = innerHeight,
+    const { W, H } = this.ui,
       v = S.cam.position.clone().set(x, y, z).project(S.cam),
       gone = v.z > 1
     let px = (v.x * 0.5 + 0.5) * W,
@@ -649,7 +667,7 @@ export class Hud {
     }
     this.vs += kind === 'big' ? 5 : 1.6
     const now = performance.now(),
-      wide = W > H,
+      wide = !this.ui.tall,
       bang = kind === 'bang'
     if (bang && (gone || px < 0 || px > W || py < 0)) return
     const same = this.pops.find((q) => q.name === text && q.until - now > 260)
@@ -657,10 +675,11 @@ export class Hud {
       same.n++
       same.sum += points
       same.b.textContent = text + ' ×' + same.n
-      same.i.textContent = '+' + same.sum
+      same.i.textContent = same.sum ? '+' + same.sum : ''
       same.i.animate([{ transform: 'scale(1.5)' }, { transform: 'none' }], { duration: 180 })
       return
     }
+    if ((this.narrow || this.low) && !bang && !this._alone(kind, now)) return
     const side = px < W * 0.49 ? -1 : px > W * 0.51 ? 1 : (this.flip = -(this.flip || 1)),
       free = this.pops.filter((q) => q.until < now),
       P = free.find((q) => q.side === side) || free[0] || this.pops.reduce((a, b) => (a.until < b.until ? a : b))
@@ -670,6 +689,8 @@ export class Hud {
     P.name = text
     P.n = 1
     P.sum = points
+    P.since = now
+    P.rank = RANK[kind] || 0
     P.b.textContent = text
     P.i.textContent = points ? '+' + points : ''
     P.p.dataset.kind = kind || ''
@@ -696,17 +717,19 @@ export class Hud {
         W * 0.42,
         ((width(text) + (points ? width('+' + points) + 0.25 : 0)) * 1.28 * this.em * (big ? 1.5 : kind === 'gold' ? 1.25 : 1)) / 2 + 8
       ),
-      rx = clamp(W * 0.5 + s * (wide ? W * (0.15 + P.row * 0.025) + half : W * 0.16), half, W - half),
-      ry = H * (wide ? 0.45 - P.row * 0.07 : 0.45 - P.row * 0.045)
+      row = this.low ? 0 : P.row,
+      rx = this.narrow ? W / 2 : clamp(W * 0.5 + s * (wide ? W * (0.15 + row * 0.025) + half : W * 0.16), half, W - half),
+      ry = this.narrow ? this.under : H * (wide ? 0.45 - row * 0.07 : 0.45 - row * 0.045),
+      most = big ? 1.35 : 1.2 // how large it is for a moment. Then too it has to stay on the page
     P.p.animate(
       [
         { transform: T(px, py, -tilt * 2, 0.35), opacity: 0.6, easing: 'cubic-bezier(.2,.7,.3,1)' },
         {
           transform: T(
-            px + (rx - px) * 0.62,
+            clamp(px + (rx - px) * 0.62, half * most, W - half * most),
             Math.max(H * (wide ? 0.13 : 0.26), Math.min(py, ry) - H * 0.07),
             tilt * 1.6,
-            big ? 1.35 : 1.2
+            most
           ),
           opacity: 1,
           offset: 0.17,
@@ -718,6 +741,16 @@ export class Hud {
       ],
       { duration: ms }
     )
+  }
+  /** On an upright phone, and in a narrow or low half of a screen for two, there is one place for the small words, and one of them at a time. A great one is not pushed away by a small one, and whatever is not said still counts. */
+  _alone(kind, now) {
+    const on = this.pops.find((q) => q.until > now && q.p.dataset.kind !== 'bang'),
+      rank = RANK[kind] || 0
+    if (!on) return true
+    if (on.rank > rank || (on.rank === rank && now - on.since < 420)) return false
+    on.until = 0
+    on.p.getAnimations().forEach((a) => a.cancel())
+    return true
   }
   // ---- words of ours
   say(text, cls = '', ms = 900, frames) {
@@ -756,6 +789,12 @@ export class Hud {
     this.text('time', clock(time, 2))
     this.text('sub', best ? 'best lap yet' : `lap ${lap - 1}`)
     if (S.mode === 'race' && lap === S.laps) this.say('last lap', 'mid2', 1500)
+  }
+  /** The giant of the sheet is up. Said after "last lap", where that is being said. */
+  wakes({ wakes }, S) {
+    if (!wakes) return
+    const [a] = this.say(wakes, 'mid2 wakes', 2600).getAnimations()
+    a?.effect.updateTiming({ delay: S.mode === 'race' ? 1300 : 0 })
   }
   /** The caption while the page draws itself. */
   title(map) {

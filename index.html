@@ -7,7 +7,48 @@
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icons/favicon.svg" type="image/svg+xml"><link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png"><link rel="apple-touch-icon" href="/icons/apple-180.png">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Loose Lines">
 <link rel="preload" href="/fonts/LooseMarkerA.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/LooseHand.woff2" as="font" type="font/woff2" crossorigin>
-<style>html,body{margin:0;height:100%;overflow:hidden;background:#f3ecdc;touch-action:none;-webkit-user-select:none;user-select:none;overscroll-behavior:none}#page{position:fixed;inset:0;width:100%;height:100%;display:block}#ui{position:fixed;inset:0;pointer-events:none}</style>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#f3ecdc;touch-action:none;-webkit-user-select:none;user-select:none;overscroll-behavior:none}#page{position:fixed;inset:0;width:100%;height:100%;display:block}#ui{position:fixed;inset:0;pointer-events:none}
+/* what stands here until the game does */
+#first{position:fixed;inset:0;margin:0;padding:10vmin;display:grid;place-content:center;justify-items:center;text-align:center;font:400 24px/1.35 Hand,"Comic Sans MS",sans-serif;color:#7d7566}
+#first svg{width:7em;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+@media (prefers-reduced-motion:no-preference){#first path{stroke-dasharray:1 1;animation:first 2.2s ease-in-out infinite}@keyframes first{0%{stroke-dashoffset:1}60%,75%{stroke-dashoffset:0}100%{stroke-dashoffset:-1}}}
+#first.lost,#first.old{color:#2c2833;text-wrap:balance}</style>
+<script>
+// As long as nobody else can speak: a file that got lost on the way, and a browser that cannot read the code. (So this has to be written in the old way. And it stands before everything that can get lost.)
+(function () {
+  var words, again, old = 'This browser is too old for our paper. A newer one will do.'
+  function show() {
+    var first = document.getElementById('first')
+    if (!words || !first) return // (no such line any more: the game is there, and speaks for itself)
+    first.className = again ? 'lost' : 'old'
+    first.textContent = words
+    first.onclick = again && retry
+  }
+  function say(what, lost) {
+    if (words) return
+    words = what
+    again = lost
+    show()
+  }
+  // Safari keeps a file that did not come, and is content with that when the page is loaded again. So everything is asked for by hand first.
+  function retry() {
+    var L = document.querySelectorAll('script[src],link[rel=modulepreload],link[rel=stylesheet]'), all = []
+    for (var i = 0; i < L.length; i++) all.push(fetch(L[i].src || L[i].href, { cache: 'no-cache' }))
+    document.getElementById('first').textContent = 'One moment.'
+    Promise.all(all).then(function () { location.reload() }, show)
+  }
+  function ours(url) { return String(url).indexOf(location.origin) === 0 } // and not from something that somebody has added to their browser
+  addEventListener('error', function (e) {
+    var t = e.target
+    if (t && (t.tagName === 'SCRIPT' || t.rel === 'stylesheet')) { if (ours(t.src || t.href)) say('The paper did not arrive. Tap to try again.', true) }
+    else if (e.message && ours(e.filename)) say(old)
+  }, true)
+  document.addEventListener('DOMContentLoaded', show)
+  if (!('noModule' in document.createElement('script'))) say(old)
+})()
+</script>
 </head>
-<body><canvas id="page"></canvas><div id="ui"></div><script type="module" src="/src/main.js"></script></body>
+<body><canvas id="page"></canvas><div id="ui"></div>
+<p id="first" role="status">Loose Lines<noscript> is drawn by a script, and this browser runs none.</noscript><svg viewBox="0 0 120 9" aria-hidden="true"><path pathLength="1" d="M2 5.5C24 1 41 8 63 4.5S99 2.5 118 6"/></svg></p>
+<script type="module" src="/src/main.js"></script></body>
 </html>

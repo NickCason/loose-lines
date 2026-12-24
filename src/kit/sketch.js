@@ -121,7 +121,7 @@ export class Sketch {
   /**
    * One breakable thing. Everything drawn inside flies apart together when it is hit. Returns its id.
    * { kind: 'wood'|'stone'|'metal'|'glass'|'paper'|'cloth'|'foliage'|'fruit', hp: speed in m/s that breaks it (Infinity = never), drag: share of the car's speed it takes (0..1), solid: true | false | {w,d,x,z,h} | 'round',
-   *   on: id of what carries it (when that breaks, this falls), detail: 0 big, 1 middling, 2 small (dropped with distance), name, score, toss: true for things that tumble whole (cones, barrels), moving: true for things a mover drives }
+   *   on: id of what carries it (when that breaks, this falls), detail: 0 big, 1 middling, 2 small (dropped with distance), name, score, toss: true for things that tumble whole (cones, barrels), moving: true for things a mover drives, shade: false for what throws no shadow on the ground (strings of lanterns) }
    */
   object(o, fn) {
     if (typeof o === 'string') o = { kind: o }
@@ -151,6 +151,7 @@ export class Sketch {
       y0: 1e9,
       y1: -1e9,
       moving: !!o.moving,
+      shade: o.shade !== false,
       chunk: this.isFar ? this.sink.farChunk : o.moving && this.sink.moveChunk ? this.sink.moveChunk : this.sink.chunkAt(p[0], p[2]),
       n: 0,
       group: o.group ?? (prev ? prev.group : 0)
@@ -177,8 +178,9 @@ export class Sketch {
   bone(i, fn) {
     const b = this.boneId
     this.boneId = i
-    fn(this)
+    const v = fn(this)
     this.boneId = b
+    return v
   }
   /** Change the pen for everything drawn inside: { w: weight 0.5..4, rank: 0 outline .. 3 fine detail, over: overshoot at the ends in metres, kind: 0 pen 1 brush 2 pencil 3 ruled, dbl: chance of a second, looser line, color: 0 ink, 1..7 theme accents, wob: wobble } */
   ink(o, fn) {

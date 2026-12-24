@@ -86,22 +86,21 @@ function drawBird(g, k) {
       })
   })
 }
-const POSE = /* glsl */ `
-vec3 pose(vec3 p, int b, float st, float age, float ph) {
-  if (b == 1 || b == 2) {
-    float q = b == 1 ? 1. : -1., f = st > .5 ? sin(uTime * iC.x + ph * 6.28) * (.55 + .25 * sin(uTime * .9 + ph * 9.)) + .12 : -1.25;
-    vec3 o = vec3(q * .07, .19, 0.);
-    if (st < .5) {
-      p -= o;
-      p = ry(p, q * 1.05);
-      p += o;
-    }
-    p = rz(p, o, q * f);
+const WINGS = [
+  [1, 1],
+  [2, -1]
+]
+/** Bones: 0 body, 1 left wing, 2 right wing. st 0: it sits, and now and then it bobs; 1: it flies. vx: how fast it flaps. */
+function flap(S, { st, ph, vx }, t) {
+  const f = st ? Math.sin(t * vx + ph * 6.28) * (0.55 + 0.25 * Math.sin(t * 0.9 + ph * 9)) + 0.12 : -1.25
+  for (const [b, side] of WINGS) {
+    const o = [side * 0.07, 0.19, 0]
+    if (!st) S.y(b, o, side * 1.05)
+    S.z(b, o, side * f)
   }
-  if (st < .5) p.y += .03 * abs(sin(uTime * 2.1 + ph * 40.)) * step(.85, fract(uTime * .13 + ph));
-  return p;
+  const beat = t * 0.13 + ph
+  if (!st && beat - Math.floor(beat) >= 0.85) S.push(S.ALL, 0, 0.03 * Math.abs(Math.sin(t * 2.1 + ph * 40)), 0)
 }
-`
 
 /** Birds that sit about, take off when a car comes near, circle and come home. Where they are is a function of when they were scared, so UNDO brings them back. */
 export class Flocks {
@@ -149,7 +148,7 @@ export class Flocks {
         model: capture((g) => drawBird(g, KINDS[k] || KINDS.gull), {}, 4),
         count: list.filter((b) => kinds[b.m] === k).length
       })),
-      { critter: { piv: [[0, 0, 0], [0.07, 0.19, 0], [-0.07, 0.19, 0], ...Array(8).fill([0, 0, 0])], pose: POSE } }
+      { pose: flap }
     )
     this.by = kinds.map((_, m) => list.filter((b) => b.m === m))
   }
@@ -237,7 +236,6 @@ export class Flocks {
         A.set(m, k++, [px, py, pz, yaw], [up ? 1 : 0, 0, b.ph, b.sc], [b.flap, 0, 0, b.ph * 50])
       }
       A.count(m, k)
-      if (k) A.flush(m)
     })
   }
   rewind(t) {

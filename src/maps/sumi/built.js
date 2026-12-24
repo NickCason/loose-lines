@@ -20,19 +20,19 @@ function beam(g, X, y, h, d, color, tone, n = 10, z = 0, rake = 0) {
   g.quad(at(0, 0, -1), at(0, 0, 1), at(0, 1, 1), at(0, 1, -1), color, o)
 }
 const RED = { color: 1, w: 6, rank: 0, over: 0.12, wob: 0.7 }
-export function torii(g, W, H, { hp = Infinity, strokes = 5, plaque = null, name = 'torii' } = {}) {
+/** W wide between the legs, H high. pieces: into how many slices its legs come apart. */
+export function torii(g, W, H, { hp = Infinity, strokes = 5, plaque = null, name = 'torii', pieces = 1 } = {}) {
   const x = W / 2,
     R = H * 0.058,
     curve = (h) => (u) => h + H * 0.085 * Math.abs(u / (x + R * 4)) ** 2.6,
-    lean = R * 0.7
+    lean = R * 0.7,
+    more = pieces > 1 ? 3 : 1
   for (const q of [-1, 1])
     g.object({ kind: 'wood', name, hp, solid: { w: R * 2.3, d: R * 2.3, x: q * x, h: H * 0.8 } }, () => {
+      const slices = [...Array(pieces + 1).keys()].map((i) => i / pieces)
       g.tube(
-        [
-          [q * x, -1.2, 0],
-          [q * (x - lean), H * 0.9, 0]
-        ],
-        [R, R * 0.84],
+        slices.map((u) => [q * (x - lean * u), lerp(-1.2, H * 0.9, u), 0]),
+        slices.map((u) => R * (1 - 0.16 * u)),
         'red',
         { seg: 9, lines: 0, cap: false, tone: -0.62 }
       )
@@ -60,7 +60,8 @@ export function torii(g, W, H, { hp = Infinity, strokes = 5, plaque = null, name
         )
       }
     })
-  g.object({ kind: 'wood', name, hp, solid: false }, () => {
+  // (nobody drives into a beam up there; the small solid in it is for whatever blows the gate up)
+  g.object({ kind: 'wood', name, hp, solid: { w: 1, d: 1, y: H * 0.7, h: 1 } }, () => {
     const lv = (h, X, zz, n = 3) => {
       for (let i = 0; i < n; i++)
         for (const s of [-1, 1])
@@ -69,11 +70,11 @@ export function torii(g, W, H, { hp = Infinity, strokes = 5, plaque = null, name
             RED
           )
     }
-    beam(g, x + R * 2.6, () => H * 0.66, H * 0.07, R * 1.1, 'red', -0.62, 6)
+    beam(g, x + R * 2.6, () => H * 0.66, H * 0.07, R * 1.1, 'red', -0.62, 6 * more)
     lv(() => H * 0.66, x + R * 2.6, R * 0.58, 2)
-    beam(g, x + R * 3.4, curve(H * 0.87), H * 0.07, R * 1.7, 'red', -0.6, 12, 0, R * 0.3)
+    beam(g, x + R * 3.4, curve(H * 0.87), H * 0.07, R * 1.7, 'red', -0.6, 12 * more, 0, R * 0.3)
     lv(curve(H * 0.87), x + R * 3.4, R * 0.88, 2)
-    beam(g, x + R * 4.4, curve(H * 0.94), H * 0.05, R * 2.5, 'ink', 0.95, 12, 0, R * 0.9)
+    beam(g, x + R * 4.4, curve(H * 0.94), H * 0.05, R * 2.5, 'ink', 0.95, 12 * more, 0, R * 0.9)
     g.box(0, H * 0.73, 0, R * 1.5, H * 0.14, R * 0.9, 'red', { shard: 9, lines: false, tone: -0.6 })
     if (plaque)
       for (const s of [0, Math.PI])
@@ -220,38 +221,48 @@ export function roof(
   }
   if (k > 0.02) g.quad(P(0, 0, 1), P(0, 1, 1), P(2, 0, 1), P(2, 1, 1), color, { shard: 9, tone })
 }
-export function pagoda(g, H, floors = 5) {
-  const fh = (H * 0.76) / floors
-  let y = 0
-  g.box(0, -3, 0, 15, 4, 15, 'stone', { shard: 5, tone: 0.1, pen: { w: 3, rank: 0 } })
-  y = 1
-  for (let f = 0; f < floors; f++) {
-    const t = f / (floors - 1),
-      hw = lerp(4.6, 2.5, t),
-      h = fh * lerp(1.05, 0.9, t)
-    g.box(0, y, 0, hw * 2, h * 0.62, hw * 2, 'paper', { shard: 9, tone: -0.25, pen: { w: 2.6, rank: 0 } })
-    for (let s = 0; s < 4; s++)
-      g.at(0, y, 0, (s * TAU) / 4, () => {
-        for (const u of [-0.55, 0, 0.55]) g.line([u * hw, 0, hw + 0.05], [u * hw, h * 0.6, hw + 0.05], { w: 2.6, rank: 1, over: 0 })
-        g.quad(
-          [-hw * 0.22, 0, hw + 0.06],
-          [hw * 0.22, 0, hw + 0.06],
-          [hw * 0.22, h * 0.45, hw + 0.06],
-          [-hw * 0.22, h * 0.45, hw + 0.06],
-          'ink',
-          { shard: 9, tone: 0.9 }
-        )
-        g.path(
-          [
-            [-hw - 0.7, h * 0.1, hw + 0.7],
-            [hw + 0.7, h * 0.1, hw + 0.7]
-          ],
-          { w: 3, rank: 1, over: 0.2, ...(f === 2 ? { color: 1 } : {}) }
-        )
-      })
-    roof(g, hw, hw, y + h * 0.6, h * 0.46, { over: lerp(3.5, 2.5, t), up: lerp(1.5, 1.2, t), k: 0.42, tone: 0.75, edge: 5 })
-    y += h
-  }
+/** Storey k of a pagoda of five, H metres high: how high its floor lies, half its width, its height, and how far up it is (0 to 1). */
+export const storey = (H, k) => {
+  const at = (i) => ((H * 0.76) / 5) * lerp(1.05, 0.9, i / 4)
+  let y = 1
+  for (let i = 0; i < k; i++) y += at(i)
+  return { y, hw: lerp(4.6, 2.5, k / 4), h: at(k), t: k / 4 }
+}
+const lid = (g, { hw, h, t }, y) =>
+  roof(g, hw, hw, y, h * 0.46, { over: lerp(3.5, 2.5, t), up: lerp(1.5, 1.2, t), k: 0.42, tone: 0.75, edge: 5 })
+/** What it stands on. */
+export const pagodaFoot = (g) => g.box(0, -3, 0, 15, 4, 15, 'stone', { shard: 5, tone: 0.1, pen: { w: 3, rank: 0 } })
+/** One storey, its floor at 0, with its roof; the last one without: that one is a hat. */
+export function pagodaStorey(g, H, k) {
+  const S = storey(H, k),
+    { hw, h } = S
+  g.box(0, 0, 0, hw * 2, h * 0.62, hw * 2, 'paper', { shard: 9, tone: -0.25, pen: { w: 2.6, rank: 0 } })
+  for (let s = 0; s < 4; s++)
+    g.at(0, 0, 0, (s * TAU) / 4, () => {
+      for (const u of [-0.55, 0, 0.55]) g.line([u * hw, 0, hw + 0.05], [u * hw, h * 0.6, hw + 0.05], { w: 2.6, rank: 1, over: 0 })
+      g.quad(
+        [-hw * 0.22, 0, hw + 0.06],
+        [hw * 0.22, 0, hw + 0.06],
+        [hw * 0.22, h * 0.45, hw + 0.06],
+        [-hw * 0.22, h * 0.45, hw + 0.06],
+        'ink',
+        { shard: 9, tone: 0.9 }
+      )
+      g.path(
+        [
+          [-hw - 0.7, h * 0.1, hw + 0.7],
+          [hw + 0.7, h * 0.1, hw + 0.7]
+        ],
+        { w: 3, rank: 1, over: 0.2, ...(k === 2 ? { color: 1 } : {}) }
+      )
+    })
+  if (k < 4) lid(g, S, h * 0.6)
+}
+/** The top roof and its spire, the eaves at 0. */
+export function pagodaHat(g, H) {
+  const S = storey(H, 4),
+    y = S.h * 0.4
+  lid(g, S, 0)
   g.tube(
     [
       [0, y - 0.4, 0],
@@ -271,7 +282,15 @@ export function pagoda(g, H, floors = 5) {
       'ink',
       { seg: 7, lines: false, tone: 1 }
     )
-  return y + H * 0.24
+}
+/** All of it in one piece, its foot at 0. Returns how high it is. */
+export function pagoda(g, H) {
+  const top = storey(H, 4),
+    y = top.y + top.h * 0.6
+  pagodaFoot(g)
+  for (let k = 0; k < 5; k++) g.at(0, storey(H, k).y, 0, 0, () => pagodaStorey(g, H, k))
+  g.at(0, y, 0, 0, () => pagodaHat(g, H))
+  return top.y + top.h + H * 0.24
 }
 const slats = (g, x0, x1, y0, y1, z, step, o) => {
   const n = Math.round((x1 - x0) / step)

@@ -4,6 +4,11 @@ export const MODS = {
   sumi: () => import('./sumi.js'),
   works: () => import('./works.js'),
   fridge: () => import('./fridge.js'),
+  blackout: () => import('./blackout.js'),
+  margins: () => import('./margins.js'),
+  quiet: () => import('./quiet.js'),
+  issue: () => import('./issue.js'),
+  gallery: () => import('./gallery.js'),
   studio: () => import('./studio.js'),
   night: async () => {
     const m = (await import('./test.js')).default
@@ -40,3 +45,5 @@ export const MODS = {
   test: () => import('./test.js'),
   sampler: () => import('./sampler.js')
 }
+/** A sheet by its name. Any other name is a recipe: a track that somebody drew (drawn.js). */
+export const find = async (id) => (Object.hasOwn(MODS, id) ? (await MODS[id]()).default : (await import('./drawn.js')).sheet(id))

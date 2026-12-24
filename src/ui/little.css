@@ -1,0 +1,247 @@
+/* Little hands (little.js): the whole glass belongs to somebody who is four. */
+.little {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: calc(100 * var(--vw));
+  height: calc(100 * var(--vh));
+  z-index: 6;
+  visibility: hidden;
+  pointer-events: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  overflow: hidden;
+}
+.little.live {
+  visibility: visible;
+  pointer-events: auto;
+}
+.little .glass,
+.little .wax {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.little .wax {
+  pointer-events: none;
+  opacity: 0.92;
+}
+.little .sticker {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+/* the hand that shows how it is done. Its finger tip is where a finger would be */
+.little .guide {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(26 * var(--vmin));
+  max-width: 170px;
+  margin: 0 0 0 calc(-12 * var(--vmin));
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.little .guide.live {
+  opacity: 1;
+}
+/* the ear of the page: hold it for two seconds */
+.little .ear {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: calc(var(--r) + 74px);
+  height: calc(var(--t) + 74px);
+  touch-action: none;
+  cursor: pointer;
+}
+.little .ear svg {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 62px;
+  height: 62px;
+  transform-origin: 100% 0;
+  transition: transform 0.2s;
+}
+.little .ear.held svg {
+  transform: scale(1.7);
+}
+.little .ear .fold {
+  fill: #d9cdb4;
+}
+.little .ear .flap {
+  fill: #fdf8ea;
+  stroke: #2c2833;
+  stroke-width: 1.6;
+}
+.little .ear .crease {
+  stroke: #2c2833;
+  stroke-width: 1.4;
+  opacity: 0.5;
+}
+.little .ear .count {
+  stroke: #c9382a;
+  stroke-width: 4;
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: calc(1 - var(--held, 0));
+  opacity: 0;
+}
+.little .ear.held .count {
+  opacity: 1;
+}
+.little .ear span {
+  position: absolute;
+  right: 66px;
+  top: calc(var(--t) + 10px);
+  white-space: nowrap;
+  font-size: 1.1em;
+  color: #2c2833;
+  -webkit-text-stroke: 0.28em #fdf8ec;
+  paint-order: stroke fill;
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+.little.told .ear span,
+.little .ear.held span {
+  opacity: 1;
+}
+/* over the line: their page. (One transform for everything that moves it: the build folds translate and scale into it, and then one of them is lost) */
+.little .their-page {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--t) + 3 * var(--vh));
+  height: calc((100 * var(--vh) - var(--t) - var(--b)) * 0.66);
+  transform: translate(-50%, calc(-120 * var(--vh))) rotate(9deg);
+  transition: transform 0.7s cubic-bezier(0.2, 0.85, 0.3, 1.1);
+  background: #fffdf6;
+  padding: 14px;
+  z-index: 0;
+  outline: 1.5px solid #2c2833;
+}
+.little .their-page canvas {
+  display: block;
+  height: 100%;
+  width: auto;
+  max-width: calc(84 * var(--vw));
+}
+.little.over .their-page {
+  transform: translate(-50%, 0) rotate(-1.6deg);
+}
+.little .stuck {
+  position: absolute;
+  inset: 0;
+}
+.little .stuck > * {
+  position: absolute;
+  width: 30%;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+.little .stuck .new {
+  width: 42%;
+}
+.little .at0 {
+  left: 22%;
+  top: 24%;
+}
+.little .at1 {
+  left: 80%;
+  top: 76%;
+}
+.little .at2 {
+  left: 78%;
+  top: 22%;
+}
+.little .at3 {
+  left: 22%;
+  top: 78%;
+}
+.little .their-page .shade {
+  stroke: #2c2833;
+  stroke-width: 1.2;
+  opacity: 0.8;
+}
+/* two pictures to choose from */
+.little .ways {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--b) + 2.4 * var(--vh));
+  display: flex;
+  justify-content: center;
+  gap: calc(9 * var(--vmin));
+  transform: translateY(calc(60 * var(--vh)));
+  transition: transform 0.6s cubic-bezier(0.2, 0.85, 0.3, 1.15);
+}
+.little.over.choose .ways {
+  transform: none;
+}
+.little .way {
+  position: relative;
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  width: calc((100 * var(--vh) - var(--t) - var(--b)) * 0.23);
+  max-width: calc(36 * var(--vw));
+  aspect-ratio: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+  animation: breathe 2.4s ease-in-out infinite;
+}
+.little .way + .way {
+  animation-delay: 1.2s;
+}
+.little .way:active {
+  filter: brightness(0.94);
+}
+.little .way .small {
+  position: absolute;
+  left: 25%;
+  top: 27%;
+  width: 50%;
+}
+@keyframes breathe {
+  50% {
+    transform: scale(1.05) rotate(1.5deg);
+  }
+}
+@media (orientation: landscape) {
+  .little .their-page {
+    left: 38%;
+    top: calc(var(--t) + 5 * var(--vh));
+    height: calc((100 * var(--vh) - var(--t) - var(--b)) * 0.88);
+  }
+  .little .their-page canvas {
+    max-width: calc(64 * var(--vw));
+  }
+  .little .ways {
+    left: auto;
+    right: calc(var(--r) + 3 * var(--vw));
+    top: 0;
+    bottom: 0;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    transform: translateX(calc(60 * var(--vw)));
+  }
+  .little .way {
+    width: calc(35 * var(--vh));
+    max-width: calc(24 * var(--vw));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .little .way {
+    animation: none;
+  }
+  .little .their-page,
+  .little .ways {
+    transition-duration: 0.01s;
+  }
+}

@@ -26,11 +26,12 @@ import {
 import { balloon, dim, note, onFloor, onRoad, tip, vdim, ORANGE, PALE, YELLOW } from './marks.js'
 import { barrel, barrier, chevron, cone, crate, cylinderRack, drum, fence, lamp, pallet, pillar, spool, toilet } from './props.js'
 import { M } from './road.js'
+import { TOWER } from './walk.js'
 import { bays, mv, needle, pop, rotor, slipGauge, tacho } from './controls.js'
 import { deskLamp, gears, snore } from './machines.js'
 
-const CX = 203,
-  CZ = -191
+const CX = TOWER.x,
+  CZ = TOWER.z
 
 export function sweeper(w) {
   const g = w.s,
@@ -74,31 +75,6 @@ export function sweeper(w) {
         for (const z of [-1.25, 1.25]) g.line([0.1, 0, z], [0.1, 0.8, z], MID)
       })
     )
-  // tower: basin, legs near the road, the fire inside
-  g.at(CX, 0, CZ, 0, () => {
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * TAU,
-        b = ((i + 1) / 24) * TAU,
-        o = polar(17, a + TAU / 48)
-      g.at(o[0], 0, o[2], 0, () =>
-        g.object({ kind: 'metal', hp: Infinity, solid: false }, () => {
-          const A = polar(25.2, a),
-            B = polar(25.2, b),
-            q = (p, y) => [p[0] - o[0], y, p[2] - o[2]]
-          g.material('lamp', () => g.quad(q(A, 0.6), q(B, 0.6), q(B, 6.6), q(A, 6.6), 'amber', { shard: 3 }))
-          for (const y of [1.6, 2.8, 4, 5.2]) g.line(q(A, y), q(B, y), { ...THIN, over: 0 })
-        })
-      )
-    }
-    for (let i = 0; i < 36; i++) {
-      const a = (i / 36) * TAU,
-        b = ((i + 1) / 36) * TAU
-      g.quad(polar(30, a, -0.2), polar(30, b, -0.2), polar(30, b, 1.3), polar(30, a, 1.3), 'steel', { shard: 6 })
-      g.line(polar(30, a, 1.3), polar(30, b, 1.3), { ...OUT, over: 0 })
-    }
-    winder(g)
-  })
-  w.wall({ x: CX, z: CZ, r: 30.2, y0: -2, y1: 1.4 })
   for (const [s, d, q, k, T, z] of [
     [M.sweep1 - 6, -13.6, [6.5, 5], [2, 9], ['COOLING TOWER.', 'DO NOT LEAN ON'], 1],
     [M.sweep1 + 62, -13, [6, 3.5], [1.6, 7.6], ['WATER: YES'], 1],
@@ -112,19 +88,13 @@ export function sweeper(w) {
   for (const a of [-1.2, -2.2, 2.4, 1.2]) {
     const p = polar(31, a)
     onFloor(g, CX + p[0], 0.06, CZ + p[2], a, () => {
-      g.line([0, -30, 0], [0, 26, 0], { ...ORANGE, w: 1.6, rank: 0 })
-      tip(g, 0, 16.6 - 9, 0, 1, 2, { ...ORANGE, w: 2, rank: 0 })
+      g.line([0, -30, 0], [0, -4, 0], { ...ORANGE, w: 1.6, rank: 0 })
+      tip(g, 0, -4, 0, 1, 2, { ...ORANGE, w: 2, rank: 0 })
     })
   }
-  g.at(CX, 0, CZ, 0, () => {
-    dash(g, [0, 0, 0], [0, 92, 0], { ...ORANGE, w: 1.6, rank: 0 }, [7, 1.4, 1.4, 1.4])
-  })
-  g.at(CX, 0, CZ, 0, () => {
-    vdim(g, 0, 74, -34, '74 000', { size: 2.6, foot: [-29, -18] })
-  })
   for (let i = 0; i < 46; i++) {
     const a = r() * TAU,
-      p = polar(r.range(32, 36.5), a),
+      p = polar(r.range(TOWER.r + 3.6, TOWER.r + 7), a),
       x = CX + p[0],
       z = CZ + p[2]
     if (!w.claim(x, z, 0.8, 1.5)) continue
@@ -252,13 +222,6 @@ export function sweeper(w) {
   ]) {
     g.at(x, 0, z, 0, () => tank(g, q, h, { stair: 1.7, a0: facing([x, z], [CX, CZ]) - 0.5, courses: 3 }))
     w.wall({ x, z, r: q, y0: -1, y1: 8 })
-  }
-}
-function winder(g) {
-  for (let i = 0; i < 24; i++) {
-    const a = 3.6 + i * 0.03,
-      y = 1.3 + i * 0.3
-    g.line(polar(28.6 - i * 0.05, a, y), polar(29.8 - i * 0.05, a, y), THIN)
   }
 }
 /** Floodlight mast: lattice, a head of six lamps over the road (+Z side), the light drawn as dashed lines. */
@@ -1064,3 +1027,4 @@ export function yards(w) {
   }
   w.stand(29, -139, 1.4, () => toilet(g))
 }
+export { flood }

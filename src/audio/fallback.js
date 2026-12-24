@@ -48,9 +48,11 @@ export class SimpleCar {
     }
 
     this.live = gain(1)
-    this.live.connect(out)
+    this.side = ctx.createStereoPanner?.() ?? gain(1)
+    this.live.connect(this.side).connect(out)
     this.gate = gain(1)
-    input.connect(this.gate).connect(out)
+    // the second car of two players has no hits: they belong to the race
+    input?.connect(this.gate).connect(out)
     // The fundamental is half an engine order, so the harmonics are orders 0.5, 1, 1.5 ...: warm at 1 and 2, the flat-plane note at 4
     this.eng = osc(
       Array.from({ length: 24 }, (_, i) => {
@@ -98,8 +100,9 @@ export class SimpleCar {
     this.was += (thr - this.was) * 0.03
     this.news += (news - this.news) * (news > this.news ? 0.12 : 0.01)
     const near = (0.4 + 0.6 * this.news) * (1 - 0.45 * x.duck) * (1 - 0.3 * ramp(slip, 0.08, 0.5)),
-      hard = x.surface === 2 || x.surface === 4 || x.surface === 5 ? 0.6 : 1
-    to(this.live.gain, ts < 0 || ts === 0 ? 0 : 1, 0.02)
+      hard = x.surface === 2 || x.surface === 4 || x.surface === 5 || x.surface === 7 ? 0.6 : 1
+    to(this.live.gain, ts < 0 || ts === 0 ? 0 : 1 - 0.5 * Math.abs(x.side), 0.02)
+    if (this.side.pan) to(this.side.pan, x.side)
     to(this.gate.gain, ts < 0 ? 0 : 1, 0.02)
     to(this.eng.frequency, ((900 + 6400 * rpm) / 120) * (1 + 0.05 * clamp(s.boost)) * slow)
     to(this.engLp.frequency, (420 + 260 * rpm + 800 * on) * slow)

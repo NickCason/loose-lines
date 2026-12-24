@@ -1,4 +1,5 @@
 // Potato people. A head, arms out of the head, legs out of the head, and as many fingers as there was time for. This is what people look like if you ask someone who has only just started looking.
+import { smooth } from '../../core/math.js'
 import { by } from './start.js'
 import { M } from './road.js'
 import { CAKE, PUDDLE } from './land.js'
@@ -18,64 +19,72 @@ const piv = [
   [-0.24, 0.5, 0],
   [-1.12, 1.62, 0.06]
 ]
-/** They cannot stand still. 0 hops on the spot, 1 waddles, 2 waves with everything, 5 runs, 6 throws itself out of the way, 7 flies, 8 is beside itself with joy. */
-const pose = /* glsl */ `
-vec3 pose(vec3 p, int b, float st, float age, float ph) {
-  float T = uTime * 5.6549, own = fract(ph * 7.13), a = abs(sin(T * .5 + ph * 2.)), hop = a * (.10 + .16 * own), flat_ = smoothstep(.32, 0., a) * .11, sL = -.15 + .35 * sin(T * .5 + ph * 6.), sR = .15 - .35 * sin(T * .5 + ph * 6. + 1.4), lL = 0., lR = 0., roll = .05 * sin(T * .5 + ph * 5.), bow = 0., eL = 0., eR = 0.;
-  if (st == 1. || st == 5.) {
-    float w = T * (st > 4. ? 1.6 : 1.);
-    lL = sin(w + ph) * .75;
-    lR = -lL;
-    hop = abs(sin(w + ph)) * .13;
-    roll = .16 * sin(w + ph);
-    flat_ = 0.;
-    sL = .5 + .4 * sin(w);
-    sR = -.5 + .4 * sin(w);
-} else if (st == 2.) {
-    sL = 1.5 + .55 * sin(T * 1.6 + ph * 9.);
-    sR = -1.5 + .55 * sin(T * 1.6 + ph * 9. + .8);
-    hop = a * .34;
-} else if (st == 8.) {
-    float j = abs(sin(T * .8 + ph * 3.));
-    hop = j * .95;
-    flat_ = smoothstep(.3, 0., j) * .16;
-    sL = 1.7 + .4 * sin(T * 3. + ph);
-    sR = -1.7 + .4 * sin(T * 3. + ph + 1.);
-    lL = lR = 0.;
-    roll = .22 * sin(T * .8 + ph * 3.);
-} else if (st == 3.) {
-    hop = -.45;
-    lL = lR = -1.4;
-} else if (st == 6.) {
-    float k = smoothstep(0., .5, age);
-    roll = -6.2831853 * k;
-    hop = 1.1 * sin(min(age, .55) / .55 * 3.14159);
-    sL = 1.3;
-    sR = -1.3;
-    flat_ = 0.;
-} else if (st == 7.) {
-    float k = age * 15. + ph * 9.;
-    sL = 1. + sin(k) * 1.2;
-    sR = -1. + cos(k * 1.1) * 1.2;
-    lL = sin(k * .9) * .9;
-    lR = cos(k * .8) * .9;
-    hop = 0.;
-    flat_ = 0.;
+const LEFT = [2, 3],
+  RIGHT = [4, 5, 10]
+/** They cannot stand still. st 0 hops on the spot, 1 waddles, 2 waves with everything, 5 runs, 6 throws itself out of the way, 7 flies, 8 is beside itself with joy. (S: the bones, see person() in src/people/figures.js) */
+export function PUPPET(S, { st, age, ph }, t) {
+  const { sin, cos, abs, min } = Math,
+    T = t * 5.6549,
+    own = (ph * 7.13) % 1,
+    a = abs(sin(T * 0.5 + ph * 2))
+  let hop = a * (0.1 + 0.16 * own),
+    squash = smooth(0.32, 0, a) * 0.11,
+    armL = -0.15 + 0.35 * sin(T * 0.5 + ph * 6),
+    armR = 0.15 - 0.35 * sin(T * 0.5 + ph * 6 + 1.4),
+    legL = 0,
+    legR = 0,
+    roll = 0.05 * sin(T * 0.5 + ph * 5)
+  if (st === 1 || st === 5) {
+    const w = T * (st > 4 ? 1.6 : 1)
+    legL = sin(w + ph) * 0.75
+    legR = -legL
+    hop = abs(sin(w + ph)) * 0.13
+    roll = 0.16 * sin(w + ph)
+    squash = 0
+    armL = 0.5 + 0.4 * sin(w)
+    armR = -0.5 + 0.4 * sin(w)
+  } else if (st === 2) {
+    armL = 1.5 + 0.55 * sin(T * 1.6 + ph * 9)
+    armR = -1.5 + 0.55 * sin(T * 1.6 + ph * 9 + 0.8)
+    hop = a * 0.34
+  } else if (st === 8) {
+    const j = abs(sin(T * 0.8 + ph * 3))
+    hop = j * 0.95
+    squash = smooth(0.3, 0, j) * 0.16
+    armL = 1.7 + 0.4 * sin(T * 3 + ph)
+    armR = -1.7 + 0.4 * sin(T * 3 + ph + 1)
+    roll = 0.22 * sin(T * 0.8 + ph * 3)
+  } else if (st === 3) {
+    hop = -0.45
+    legL = legR = -1.4
+  } else if (st === 6) {
+    roll = -Math.PI * 2 * smooth(0, 0.5, age)
+    hop = 1.1 * sin((min(age, 0.55) / 0.55) * Math.PI)
+    armL = 1.3
+    armR = -1.3
+    squash = 0
+  } else if (st === 7) {
+    const k = age * 15 + ph * 9
+    armL = 1 + sin(k) * 1.2
+    armR = -1 + cos(k * 1.1) * 1.2
+    legL = sin(k * 0.9) * 0.9
+    legR = cos(k * 0.8) * 0.9
+    hop = 0
+    squash = 0
   }
-  if (b == 3) p = rz(p, uPiv[3], eL + sL * .35);
-  if (b == 5 || b == 10) p = rz(p, uPiv[5], eR + sR * .35);
-  if (b == 2 || b == 3) p = rz(p, uPiv[2], sL);
-  if (b == 4 || b == 5 || b == 10) p = rz(p, uPiv[4], sR);
-  if (b == 6 || b == 7) p = rx(p, uPiv[6], lL);
-  if (b == 8 || b == 9) p = rx(p, uPiv[8], lR);
-  p.y *= 1. - flat_;
-  p.xz *= 1. + flat_ * .7;
-  p = rz(p, vec3(0., st == 6. ? 1.1 : 0., 0.), roll);
-  p.y += hop;
-  return p;
+  S.z(3, piv[3], armL * 0.35)
+  S.z(5, piv[5], armR * 0.35)
+  S.z(10, piv[5], armR * 0.35)
+  for (const b of LEFT) S.z(b, piv[2], armL)
+  for (const b of RIGHT) S.z(b, piv[4], armR)
+  S.x(6, piv[6], legL)
+  S.x(7, piv[6], legL)
+  S.x(8, piv[8], legR)
+  S.x(9, piv[8], legR)
+  S.stretch(S.ALL, 1 + squash * 0.7, 1 - squash, 1 + squash * 0.7)
+  S.z(S.ALL, [0, st === 6 ? 1.1 : 0, 0], roll)
+  S.push(S.ALL, 0, hop, 0)
 }
-`
-export const PUPPET = { piv, pose }
 
 /** look: { color, pen: the crayon of the outline, hair: 'spikes'|'curls'|'long'|'bun'|'one', hairPen, hat: 'crown'|'party'|'pirate', specs, dummy, patch, fingers, hold: 'balloon'|'ice'|'flag'|'stick'|'flower', holdCol, open: shows teeth } */
 function draw(g, look) {

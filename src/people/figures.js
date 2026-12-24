@@ -1,5 +1,7 @@
 // Scale figures: the people in the drawing. One body with a wardrobe; maps describe who lives there.
 // Drawn standing at the origin, facing +Z, 1.75 m tall. Bones: 0 trunk, 1 head, 2 3 left arm, 4 5 right arm, 6 7 left leg, 8 9 right leg, 10 something held in the right hand.
+import { smooth } from '../core/math.js'
+
 export const PIVOT = [
   [0, 0.95, 0],
   [0, 1.46, 0],
@@ -13,6 +15,100 @@ export const PIVOT = [
   [-0.1, 0.48, 0],
   [-0.27, 0.86, 0.02]
 ]
+const LEFT = [2, 3],
+  RIGHT = [4, 5, 10],
+  UPPER = [0, 1, 2, 3, 4, 5, 10],
+  LEGS = [6, 7, 8, 9]
+/**
+ * The puppeteer: what each part of a scale figure does in each state. 0 stand 1 walk 2 wave 3 sit 4 work 5 run away 6 dive aside 7 flying, then a scribble 8 cheer.
+ * S: its bones (src/ink/actors.js), st: state, age: seconds since that began, ph: phase, t: the clock. Bones: 0 trunk, 1 head, 2 3 left arm, 4 5 right arm, 6 7 left leg, 8 9 right leg, 10 whatever is in the right hand.
+ */
+export function person(S, { st, age, ph }, t) {
+  const { sin, cos, abs, max, min } = Math,
+    own = ph * 6.28,
+    w = t * (st > 4.5 ? 15 : 6.2) + own,
+    am = st === 1 ? 0.55 : st === 5 ? 1.15 : 0,
+    br = sin(t * 1.6 + own)
+  let armL = -sin(w) * am * 0.9,
+    armR = -armL,
+    elbowL = -0.15 - am * 0.5,
+    elbowR = elbowL,
+    legL = sin(w) * am,
+    legR = -legL,
+    kneeL = max(0, -cos(w)) * am * 1.1,
+    kneeR = max(0, cos(w)) * am * 1.1,
+    outL = 0.06 + 0.02 * br, // how far the arms are from the body
+    outR = -outL,
+    lean = 0,
+    up = am * abs(cos(w)) * 0.05
+  if (st === 2) {
+    armR = -2.5
+    outR = -0.35 + sin(t * 9 + own) * 0.32
+    elbowR = -0.2
+  } else if (st === 8) {
+    const j = abs(sin(t * 7 + own))
+    armL = armR = -2.7 + 0.3 * j
+    outL = 0.3
+    outR = -0.3
+    up = j * 0.16
+  } else if (st === 3) {
+    legL = legR = -1.45
+    kneeL = kneeR = 1.45
+    up = -0.42
+    armL = armR = -0.45
+    elbowL = elbowR = -0.7
+  } else if (st === 4) {
+    const k = sin(t * 3.4 + own)
+    armR = -1 + 0.45 * k
+    armL = -0.9 + 0.3 * k
+    elbowL = elbowR = -0.7
+    lean = 0.25 + 0.1 * k
+  } else if (st === 5) {
+    armL = -2.6 + sin(w) * 0.5
+    armR = -2.6 - sin(w) * 0.5
+    elbowL = elbowR = -0.3
+    lean = 0.22
+  } else if (st === 6) {
+    const k = smooth(0, 0.22, age)
+    armL = armR = -2.9 * k
+    lean = 1.25 * k
+    up = 0.55 * sin((min(age, 0.55) / 0.55) * 3.14) - 0.62 * smooth(0.3, 0.6, age)
+    legL = 0.25 * k
+    legR = -0.1 * k
+  } else if (st === 7) {
+    const k = age * 17 + ph * 9
+    armL = -1.6 + sin(k) * 1.4
+    armR = -1.6 + cos(k * 1.1) * 1.4
+    outL = 0.8
+    outR = -0.8
+    legL = sin(k * 0.9) * 0.9
+    legR = cos(k * 0.8) * 0.9
+    kneeL = 0.6 + 0.5 * sin(k)
+    kneeR = 0.6
+  }
+  const P = PIVOT
+  S.x(3, P[3], elbowL)
+  S.x(5, P[5], elbowR)
+  S.x(10, P[5], st < 4.5 && st !== 2 ? elbowR * 0.3 : elbowR) // what is in the hand is held steady
+  for (const b of LEFT) {
+    S.x(b, P[2], armL)
+    S.z(b, P[2], outL)
+  }
+  for (const b of RIGHT) {
+    S.x(b, P[4], b === 10 && st === 0 ? 0 : armR)
+    S.z(b, P[4], outR)
+  }
+  S.x(7, P[7], kneeL)
+  S.x(9, P[9], kneeR)
+  S.x(6, P[6], legL)
+  S.x(7, P[6], legL)
+  S.x(8, P[8], legR)
+  S.x(9, P[8], legR)
+  S.x(1, P[1], br * 0.05)
+  for (const b of UPPER) S.x(b, P[0], lean)
+  if (st === 6) for (const b of LEGS) S.x(b, P[0], lean * 0.9)
+  S.push(S.ALL, 0, up, 0)
+}
 /**
  * look: { top, legs, skin, hair, shoes: colours; build: 0.8 thin .. 1.6 stout; skirt: colour (long coat or dress to the shin); hat: 'straw'|'cap'|'hard'|'scarf'|'beret'|'cone'|'top'|'chef'|'hood'; hatCol; apron, scarf, sash, beard: colours; bag: colour;
  *   hold: 'umbrella'|'tray'|'cane'|'easel'|'camera'|'flag'|'clipboard'|'roll'|'broom'|'fish'|'balloon'|'lantern'|'wrench'|'phone'; holdCol; extra: (sketch) => {} drawn on the trunk }
