@@ -153,6 +153,8 @@ export class Page {
       uEye: { value: new THREE.Vector4(0, 0, 0, 0) },
       uImpact: { value: new THREE.Vector4(0, 0, 0.5, 0.5) },
       uBeat: { value: 0 },
+      uCrest: { value: [new THREE.Vector4(), new THREE.Vector4()] }, // colour on its way down the street, and the jump of the town as it passes: Session._crests()
+      uCrestK: { value: [new THREE.Vector4(), new THREE.Vector4()] },
       uStutter: { value: 1 }, // 0: nothing may flicker (somebody has switched the shaking off)
       // who is drawn, and with what kind of hand: cast.js. Whoever is not the town brings numbers of his own
       uRole: { value: TOWN },

@@ -101,8 +101,6 @@ class Song:
         # how many seconds the last bars ring on. If that is long, the first bars of the first round have it too: otherwise the loop would jump to a place
         # where the echo is missing
         s.tail = 4
-        # {stem: where it stands, -1 to 1}: stems that are one loudspeaker and need only one channel. The game puts them in their place
-        s.mono = {}
         # the tracks that carry the tune, for pieces that have no stem of their own for it. The game makes room under it
         s.tellers = ()
         s.told = 0

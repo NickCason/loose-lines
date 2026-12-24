@@ -76,17 +76,18 @@ function ran(S, add) {
   for (const { t, e, d, who } of T.notes) {
     if (e !== 'flood' || who !== T.who) continue
     const path = [],
-      q = {}
+      q = {},
+      dt = d.dt ?? 0.13
     let far = 0
     for (let i = 0; i < d.n; i++) {
       const at = d.r * (0.35 + 0.75 * i),
         p = d.s === null ? { x: d.x + Math.sin(d.yaw) * at, z: d.z + Math.cos(d.yaw) * at } : S.road.at(d.s + d.way * at, 0, q),
         white = AROUND.reduce((n, [x, z]) => n + !T.coloured(p.x + x * d.r, p.z + z * d.r, t - 0.01), 0) / AROUND.length
-      path.push([i * 0.13, p.x, S.ground.at(p.x, p.z, (p.y ?? S.ground.land(p.x, p.z)) + 0.4, -1, _g).y, p.z, white])
+      path.push([i * dt, p.x, S.ground.at(p.x, p.z, (p.y ?? S.ground.land(p.x, p.z)) + 0.4, -1, _g).y, p.z, white])
       far += white * d.r * 0.75
     }
     if (far > 30)
-      add(t, 'flood', `${Math.round(far / 10) * 10} m of paint`, 1 + 3.6 * clamp(far / 190), { len: d.n * 0.13 + 0.6, path, r: d.r, far })
+      add(t, 'flood', `${Math.round(far / 10) * 10} m of paint`, 1 + 3.6 * clamp(far / 190), { len: d.n * dt + 0.6, path, r: d.r, far })
   }
 }
 const AROUND = [

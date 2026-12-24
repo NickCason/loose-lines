@@ -1,6 +1,6 @@
 # How it sounds
 
-Everything you hear is made by the code in `src/audio/` and `tools/audio/`: no samples, no recordings, no libraries. The world is a drawing, so the sound is half car, half stationery: an angry engine, and graphite, paper, brushes and wooden sticks.
+Every noise you hear is made by the code in `src/audio/`: no samples, no recordings, no libraries. The world is a drawing, so the sound is half car, half stationery: an angry engine, and graphite, paper, brushes and wooden sticks.
 
 - **Engine.** Cylinder pulses with a little unevenness, pushed through short pipes and gentle saturation, with a turbo that spools, flutters and sighs when you lift. Load matters more than revs: on and off the throttle sound clearly different.
 - **Tyres.** Part squeal, part pencil shading hard on rough paper. The strokes follow your speed and their grit follows the slide, so a great drift sounds like someone drawing very fast. The tyres groan just before they let go.
@@ -11,11 +11,12 @@ Everything you hear is made by the code in `src/audio/` and `tools/audio/`: no s
 
 ## The music
 
-One four-bar tune, and a piece of its own for every place that knows it:
+The museum, where you sit in the car at night and take your time, has a song: “After Closing Time”, noir lounge jazz, three and a half minutes and then again.
+
+The sheets have one four-bar tune, and a piece of its own for every place that knows it:
 
 | | |
 |---|---|
-| The Gallery | night. A guard walks his round and hums, somebody practises the tune at half speed a few rooms away, and the staff kitchen has a radio with a café band in it |
 | Porto Storto | gypsy-jazz surf |
 | Sumi Pass | taiko and shamisen over drum and bass |
 | The Works | industrial electro for hammers and steel pipes |
@@ -25,9 +26,11 @@ One four-bar tune, and a piece of its own for every place that knows it:
 | Issue No. 1 | a chase: walking bass, bongos, three deep in brass, organ stabs, a hand on the cymbal |
 | The fridge door | a toy box, one finger at a time, in major |
 
-Each piece is two or three files that run together. As a rule the third layer waits for a chain of ×5 or a slide in the gold, and drains away afterwards. In Blackout the second waits as well, for ×2. The Gallery is left on for a long time, so its layers come and go by themselves, on a rota that takes six minutes to repeat.
+Each piece is two or three files that run together. As a rule the third layer waits for a chain of ×5 or a slide in the gold, and drains away afterwards. In Blackout the second waits as well, for ×2.
 
-All of it is composed as data (`tools/audio/pieces/`, one file each, with their facts in `form.py`), played by instruments built from models of strings, bars, pipes and throats (`band.py`) and rendered by `tools/audio/make_music.py`. The same seed gives the same sound.
+All of these are composed as data (`tools/audio/pieces/`, one file each, with their facts in `form.py`), played by instruments built from models of strings, bars, pipes and throats (`band.py`) and rendered by `tools/audio/make_music.py`. The same seed gives the same sound.
+
+**A finished song comes in** through `tools/audio/song_in.py`. It makes the tempo even (a band breathes by a few thousandths, but the lamps of the game count on), corrects the pitch if the song lies a few cents beside 440, lets it begin on the first beat of a bar, and writes down for every half bar which chord sounds. The song keeps its key and the game goes to it: gold, words, floods and the horn choose their notes from the chord of the moment, so they are at home in any song. For a sheet it takes the song apart into drums with bass and the rest (Demucs, an open neural network, does the separating), and looks for the two bars between which one can jump back without anybody noticing. Then it listens to its own work and says how many milliseconds the beats lie beside the count.
 
 A sheet that has no piece of its own, such as a drawn one, gets that of its style; a name nobody has heard of always gets the same one.
 

@@ -72,7 +72,7 @@ function drive(A, clock) {
     if (m.shift > 0) shut = clock.now + 0.07
   }
 }
-/** From second `from` of the piece, at second `at` of the clock. In a film everybody plays: whoever is resting for a round comes back. */
+/** From second `from` of the piece, at second `at` of the clock. */
 export function cue(A, from, at, ctx = A.ctx) {
   const p = A.playing
   if (!p) return
@@ -89,8 +89,6 @@ export function cue(A, from, at, ctx = A.ctx) {
     src.connect(s.tone)
     src.start(at, from)
     s.src = src
-    s.rest.gain.cancelScheduledValues(0)
-    s.rest.gain.setValueAtTime(1, at)
   }
   p.r = { at, sum: from, from: 1, to: 1 }
 }

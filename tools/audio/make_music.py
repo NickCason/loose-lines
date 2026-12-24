@@ -8,7 +8,8 @@ python make_music.py <work folder> encode [megabytes]
 python make_music.py <work folder> table
     music.json for the wavs, for tools/audio/play_race.mjs
 python make_music.py - facts
-    write what form.py says (cuts, rests ...) into the game's music.json; no sound is touched
+    write what form.py says (cuts, layers ...) into the game's music.json; no sound is touched
+Songs that somebody has brought along (song_in.py) stay where they are, whatever is rendered here.
 """
 
 import glob, importlib, json, os, shutil, sys, time, numpy as np, soundfile as sf
@@ -22,7 +23,7 @@ import look
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../public/audio')
 TARGET = -18.0
 CEIL = 10 ** (-2.2 / 20)
-STEMS = ['rhythm', 'pulse', 'room', 'band', 'melody', 'tune', 'colour']
+STEMS = ['rhythm', 'pulse', 'band', 'melody', 'colour']
 RATES = [24, 30, 36, 44, 52, 60, 68, 76, 84, 96]
 
 
@@ -56,18 +57,16 @@ def render(name, work):
     sf.write(w, full, SR, subtype='FLOAT')
     for k, x in stems.items():
         x = x * g * hold[:, None]
-        # one channel, 3 dB up: the game's panner spreads its power over two
-        sf.write(f'{work}/{name}-{k}.wav', x.mean(1) * 2**0.5 if k in s.mono else x, SR, subtype='FLOAT')
+        sf.write(f'{work}/{name}-{k}.wav', x, SR, subtype='FLOAT')
     order = [k for k in STEMS if k in stems]
-    tune = s.told if s.tellers else stems.get('melody', stems.get('tune'))
+    tune = s.told if s.tellers else stems['melody']
     info = {
         'bpm': round(s.bpm, 6),
         'bars': s.bars,
         'introBars': s.intro,
         'loopStart': start / SR,
         'loopLength': L / SR,
-        'stems': [k if k in FORM[name].get('drawn', ()) else f'{name}-{k}.m4a' for k in order],
-        **({'pan': [s.mono.get(k, 0) for k in order]} if s.mono else {}),
+        'stems': [f'{name}-{k}.m4a' for k in order],
         'lead': lead_line(tune, s),
         'chords': [mask(h) for c in s.chords for h in (c.split('/') if '/' in c else (c, c))],
         **facts(name, s.bpm),
@@ -89,11 +88,6 @@ def render(name, work):
     )
 
 
-def on_disk(m):
-    """The stems of a piece that are files."""
-    return [f for f in m['stems'] if f.endswith('.m4a')]
-
-
 def join(m, folder):
     """Where to jump back. The music repeats exactly, the coding noise does not: take the 50 ms (browsers disagree by up to 44 about where a file
     starts) in which the two decoded copies agree best."""
@@ -101,7 +95,7 @@ def join(m, folder):
     lo = round((m['introBars'] * 240 / m['bpm'] + 1.2) * SR)
     lo += -lo % 480
     score = 0
-    for f in on_disk(m):
+    for f in m['stems']:
         y = decode(f'{folder}/{f}')
         n = len(y) - L - lo - round(0.2 * SR)  # and leave some file behind the loop, for browsers that cut the end short
         a, b = y[lo : lo + n], y[lo + L : lo + L + n]
@@ -115,14 +109,21 @@ def save(path, J):
     open(path, 'w').write('{\n' + ',\n'.join(f'"{k}": ' + json.dumps(v, separators=(',', ':')) for k, v in J.items()) + '\n}\n')
 
 
+def songs():
+    f = f'{OUT}/music.json'
+    return {n: m for n, m in json.load(open(f)).items() if m.get('song')} if os.path.exists(f) else {}
+
+
 def infos(work):
-    return {n: json.load(open(f'{work}/{n}.json')) for n in ORDER if os.path.exists(f'{work}/{n}.json')}
+    return {n: json.load(open(f'{work}/{n}.json')) for n in ORDER if n not in songs() and os.path.exists(f'{work}/{n}.json')}
 
 
 def renew(J):
     """What form.py says now counts, not what it said when the piece was rendered."""
     for n, m in J.items():
-        for k in ('cuts', 'rests', 'enter', 'still', 'major'):
+        if m.get('song'):
+            continue
+        for k in ('cuts', 'enter', 'still', 'major'):
             m.pop(k, None)
         m.update(facts(n, m['bpm']))
     return J
@@ -137,13 +138,13 @@ def encode_all(work, mb):
     J = infos(work)
     kept = {}
     if os.path.exists(f'{OUT}/music.json'):
-        kept = {n: m for n, m in json.load(open(f'{OUT}/music.json')).items() if n in ORDER and n not in J}
-    stay = [f for m in kept.values() for f in on_disk(m)]
+        kept = {n: m for n, m in json.load(open(f'{OUT}/music.json')).items() if (n in ORDER or m.get('song')) and n not in J}
+    stay = [f for m in kept.values() for f in m['stems']]
     mb -= sum(os.path.getsize(f'{OUT}/{f}') for f in stay) / 1e6
     tmp = f'{work}/m4a'
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
-    files = [f for m in J.values() for f in on_disk(m)]
+    files = [f for m in J.values() for f in m['stems']]
     table = {}
     cache = f'{work}/rates.json'
     old = json.load(open(cache)) if os.path.exists(cache) else {}
@@ -186,7 +187,7 @@ def encode_all(work, mb):
     for n, m in J.items():
         print(f'{n:6} join {join(m, tmp):.0f} dB under the music, jumps back to {m["loopStart"]:.2f} s')
     whole = {**kept, **J}
-    save(f'{tmp}/music.json', renew({n: whole[n] for n in ORDER if n in whole}))
+    save(f'{tmp}/music.json', renew({n: whole[n] for n in sorted(whole, key=lambda n: ORDER.index(n) if n in ORDER else -1)}))
     for f in os.listdir(tmp):
         shutil.copy(f'{tmp}/{f}', f'{OUT}/{f}.new')
     for f in os.listdir(tmp):

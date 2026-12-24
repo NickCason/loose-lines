@@ -286,6 +286,27 @@ await p.evaluate(() => {
           U.hud.pop({ text: t.toUpperCase(), points: n, x: c.x + (k ? -2 : 2), y: c.y + 1, z: c.z + 3, kind: k }, S)
         hold(0.5)
       },
+      // a chain that nobody has cut for minutes: three figures behind the cross, and points without end
+      'race long chain': () => {
+        const S = game.session,
+          H = U.hud
+        H.pops.forEach((q) => q.p.getAnimations().forEach((a) => a.cancel()))
+        Object.assign(S.score, { total: 98765432, pts: 1234567, mult: 99, steps: 99 })
+        H.shown = 98765432
+        for (let i = 0; i < 60; i++) H.frame(1 / 60, S)
+        H.mult(99)
+        H.sc = 9
+        H.vs = 0
+        H.frame(1 / 240, S)
+        hold(0.5)
+      },
+      'race dent': () => {
+        const S = game.session
+        S.score.mult = 50
+        U.hud.dent({ from: 99, to: 50 })
+        U.hud.frame(1 / 240, S)
+        hold(0.5)
+      },
       'race bank': () => {
         U.hud.pops.forEach((q) => q.p.getAnimations().forEach((a) => a.cancel()))
         U.hud.$.chain.classList.remove('live')

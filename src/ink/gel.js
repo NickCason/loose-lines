@@ -32,6 +32,9 @@ export const STEADY = 0,
   // steam: nothing at all until there is light to see it by
   VAPOUR = 7
 
+/** What paint is made of that is thrown up beside the road (src/race/surf.js): here it glows. */
+export const splash = PAPER
+
 const LIGHT = {
   transparent: true,
   depthWrite: false,

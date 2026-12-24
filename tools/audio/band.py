@@ -610,20 +610,7 @@ def organ(m, sec, v, rng, fast=True):
     return v * 0.2 * np.tanh(0.8 * y) * (1 + 0.18 * np.sin(2 * np.pi * spin * t)) * env(n, 0.003, 0.02) * 1.6
 
 
-# ---- the gallery at night
-def humming(m, sec, v, rng, slide=0):
-    """The night guard, with his mouth closed. He does not know that he is doing it."""
-    n = int((sec + 0.12) * SR)
-    t = np.arange(n) / SR
-    ks = np.arange(1, 16)
-    f = ks * hz(m)
-    shape = (np.exp(-((np.log2(f / 260) / 0.7) ** 2)) + 0.10 * np.exp(-((np.log2(f / 1050) / 0.4) ** 2)) + 0.004) * ks**-0.3
-    s = glide(n, slide - 0.7, 0.09) + vibrato(n, 0.16, 5.0, 0.35) + 0.05 * np.sin(2 * np.pi * 0.9 * t + rng.uniform(0, 6))
-    y = partials(hz(m) * 2 ** (s / 12), shape, rng.uniform(0, 6))
-    nose = biquad(rng.standard_normal(n), 'bp', 500, 1.0) * 0.05
-    return v * 0.5 * (y + nose) * env(n, 0.06, 0.11)
-
-
+# ---- a piano a few rooms away
 def piano(m, sec, v, rng):
     """An upright in another room: stiff strings in pairs, a felt hammer, two ways of dying away."""
     f = hz(m)
@@ -877,23 +864,6 @@ DRUMS = {
 
 def hit(name, v, rng):
     return drum(name, DRUMS[name], v, rng)
-
-
-def pencil(sec, v, rng, fast=0.2):
-    """One stroke of a pencil: random heights read at the speed of the hand."""
-    n = int(sec * SR)
-    hand = np.sin(np.pi * np.linspace(0, 1, n))
-    step = hand * fast
-    x = np.cumsum(step).astype(int)
-    h = rng.uniform(-1, 1, x[-1] + 2)
-    y = (h[x + 1] - h[x]) * step
-    return v * eq(y, ('lp', 5200), ('pk', 2900, 0.8, 6), ('hp', 300)) * 6
-
-
-def sweep(sec, v, rng, f=3300):  # a brush going round the snare
-    n = int(sec * SR)
-    u = np.linspace(0, 1, n)
-    return v * biquad(rng.standard_normal(n), 'bp', f, 0.55) * (0.25 + 0.75 * np.sin(np.pi * u) ** 2) * 0.5
 
 
 # ---- rooms

@@ -7,7 +7,7 @@ A drifting racer inside a sketchbook. The car is finished. Everything else is st
 ![A red sports car cashes in a long drift. The pen-and-ink street in front of it turns to watercolour, faster than the car can drive](docs/pictures/flood.webp)
 
 - **It begins in a museum**, at night, and you are sitting in the car. Drive into a painting and you are in it.
-- **Slide**, and colour floods out of your tyres into the drawing. Cash in a long chain, and it runs ahead of you down the street.
+- **Slide**, and colour floods out of your tyres into the drawing. Keep the chain going, and it runs ahead of you down the street: every step of the multiplier sends a wave, every fifth one is a bang, and nobody has found the top step yet.
 - **Hit a house**, and it comes apart into the pen strokes it was drawn with. **Press UNDO**, and it puts itself back together.
 - **Hold a slide in the gold** and somebody hands you a tool: a pencil that draws a ramp, an eraser, an ink bomb, or a fold line that turns your car into a paper plane.
 - **On the last lap** the biggest thing on the sheet wakes up.
@@ -54,14 +54,14 @@ There are three finished cars, and they drive as differently as they look. The f
 
 ## How it is made
 
-[three.js](https://threejs.org), no game engine, no downloaded art, no samples. Every line, wash, house, tree, sound and tune is made by code in this repository.
+[three.js](https://threejs.org), no game engine, no downloaded art, no samples. Every line, wash, house, tree and noise is made by code in this repository. So is the music on the sheets; the museum has a song.
 
 - **`src/ink/` draws.** The world is two things: flat pieces of paper and pen strokes. Colour and ink are kept apart until the last step, so the colour can stray from its lines. Shading is ruled hatching that stays stuck to a wall and still keeps the same spacing on the page at any distance. A sheet may bring [a style of its own](docs/INK.md).
 - **`src/kit/` is a small kit for drawing buildings by hand in code**, and `src/maps/` holds the sheets. They are drawn on your device, in a worker, in a second or two. [How to draw a map](docs/KIT.md).
 - **Nothing in the world is animated by hand-kept state.** A smashed wall is one line in a table (when, where, how hard), and the graphics card works out where every piece is from the clock. That is why slow motion, UNDO, replays and the film come free.
 - **`src/car/` drives:** four springs, four tyres that each know their own load, and a drift that is a balance instead of a trick. [What drifting is, and how the car does it](docs/PHYSICS.md).
 - **`blender/` models the cars**, from numbers: `shop.py` is the workshop, and `car.py`, `needle.py` and `brick.py` say what is special about each.
-- **`src/audio/` is synthesised**, band included: nine pieces of music and a few hundred noises. [How it sounds](docs/SOUND.md).
+- **`src/audio/` is synthesised:** a few hundred noises, and an engine that is a model of one. `tools/audio/` has a band made of code that plays eight pieces, and a door through which a finished song can come in: the game learns its beat, its chords and its key. [How it sounds](docs/SOUND.md).
 
 [The idea behind it all](docs/DESIGN.md).
 
@@ -74,4 +74,4 @@ npm run build
 
 `dev.html?map=porto` looks at a map without the game.
 
-MIT licence.
+MIT licence, for everything but the song in the museum (`public/audio/gallery-song.m4a`): that belongs to whoever made it.

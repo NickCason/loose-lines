@@ -12,6 +12,7 @@ import { Crowd } from '../people/crowd.js'
 import { Flocks } from '../people/critters.js'
 import { Movers } from './movers.js'
 import { Ramps } from './ramps.js'
+import { huesOf, Surf } from './surf.js'
 import { Tools } from './tools.js'
 import { GRADES, Rivals } from './rivals.js'
 import { Bot } from './bot.js'
@@ -110,7 +111,7 @@ export class Session {
     ]
     if (ink) this.markCol[0] = ink
     this.marks = new Marks(this.page, [...this.markCol, 0, 0, 0, 0, 0, 0].slice(0, 8))
-    this.puffs = new Puffs(this.page, quality > 0 ? 120 : 70)
+    this.puffs = new Puffs(this.page, quality > 0 ? 240 : 130)
     this.ring = new Ring(this.page)
     this.words = new Words(this.page, map.noise)
     this.splint = new Splinters(this.page, quality > 0 ? 420 : 240)
@@ -131,6 +132,7 @@ export class Session {
     this.movers.me = this.v[0] // for whoever keeps an eye on you
     this.crowd.people = this.movers.people = people
     this.tools = new Tools(this)
+    this.surf = this.mode === 'show' ? null : new Surf(this)
     this.weather?.begin()
     this._cover()
     this.reset()
@@ -247,6 +249,10 @@ export class Session {
     this.tradeT = this.lastT = 0
     this.punches = []
     this.floods = []
+    this.waves = [] // all of them, also those that have run out: for the flip-book
+    this.lead = 0
+    this.dentT = this.boomT = -9
+    this.splash = 0 // points for what the last boom has thrown up
     this.words.reset()
     this.page.washSheet(this.mode === 'show' ? 1 : 0)
     this.page.u.uSkySoak.value = this.mode === 'show' ? 1 : 0.1
@@ -470,10 +476,8 @@ export class Session {
         this.emit('bank', r.bank)
         this._flood(r.bank.v)
       }
-      if (r?.up) {
-        this.emit('mult', S.mult)
-        this.audio?.word(S.mult)
-      }
+      if (r?.up) this._rise()
+      this._ahead(H)
     }
     if (c.slide && c.speed > 11 && Math.abs(c.beta) > 0.42) {
       const side = Math.sign(c.beta)
@@ -617,41 +621,189 @@ export class Session {
     }
   }
   // ---- what happened
-  /** A chain is cashed in, and its colour runs ahead down the street, faster than any car: the better the chain, the farther. That is what long chains are for. */
+  /** Something that does not give. all: the chain is over, however long it was. */
+  _smudge(all = false) {
+    if (!all && this.time - (this.dentT ?? -9) < 1) return // one wall is one wall, however often it is touched
+    const was = this.score.smudge(all)
+    if (was.to) {
+      this.dentT = this.time
+      this.emit('dent', was)
+    } else if (was > 150) this.emit('smudge', Math.round(was))
+  }
+  /** The multiplier has gone up, in the middle of whatever is going on. */
+  _rise() {
+    const m = this.score.mult
+    this.emit('mult', m)
+    this.audio?.word(m)
+    if (m < 3) return
+    // Colour leaves the car, overtakes it and runs down the street in front of it: a little farther with every step. And every fifth step something really goes off
+    const boom = m % 5 === 0,
+      k = clamp(m / 30)
+    if (boom)
+      this._wave({ far: Math.min(420, 70 + 9 * m), r: 21 + 14 * k, k: 0.45 + 0.55 * k, boom: 1 + (m >= 15) + (m >= 30), tall: 5 + 4.5 * k })
+    else this._wave({ far: Math.min(260, 34 + 7 * m), r: 15 + 8 * k, k: 0.1 + 0.3 * k, tall: m < 4 ? 0 : 1.2 + 2 * k })
+  }
+  /** A chain is cashed in, and all of its colour runs out at once: the better the chain, the farther. */
   _flood(v) {
     if (v < 250) return
-    const c = this.car,
-      size = Math.sqrt(v),
-      r = clamp(17 + size * 0.2, 20, 36),
-      ahead = c.speed > 3 ? Math.atan2(c.vx, c.vz) : c.yaw,
-      k = clamp(size / 110, 0.15, 1)
-    this.floods.push({
-      t: this.time,
-      n: Math.ceil(clamp(24 + size * 1.6, 40, 220) / (r * 0.75)),
-      i: 0,
-      r,
-      s: Math.abs(c.d) < c.roadW / 2 + 8 ? c.s : null, // somewhere out in the fields there is no street to run down
-      way: Math.cos(ahead - this.road.yaw[c.hint]) < 0 ? -1 : 1,
-      x: c.x,
-      z: c.z,
-      yaw: ahead
+    const size = Math.sqrt(v)
+    this._wave({
+      far: clamp(24 + size * 1.6, 40, 620),
+      r: clamp(17 + size * 0.2, 20, 40),
+      k: clamp(size / 110, 0.15, 1),
+      boom: v > 20000 ? 1 : 0,
+      tall: clamp(size / 42, 0, 9),
+      last: true
     })
+  }
+  /**
+   * Colour on its way down the street, faster than any car, and the town jumps as it passes (lift() in src/ink/cast.js).
+   * far, r: so many metres, and so wide. k: how much of an event it is, 0 to 1. tall: so many metres it shoots up on both sides of the road (surf.js). boom: 1 to 3, whatever stands loose there goes up in the air with it. last: this is the one that ends a chain.
+   */
+  _wave({ far, r, k, tall = 0, boom = 0, last = false }) {
+    const c = this.car,
+      t = this.time,
+      ahead = c.speed > 3 ? Math.atan2(c.vx, c.vz) : c.yaw,
+      f = {
+        t,
+        n: Math.ceil(Math.min(far, this.road.length * 0.9) / (r * 0.75)),
+        i: 0,
+        r,
+        s: Math.abs(c.d) < c.roadW / 2 + 8 ? c.s : null, // somewhere out in the fields there is no street to run down
+        way: Math.cos(ahead - this.road.yaw[c.hint]) < 0 ? -1 : 1,
+        x: c.x,
+        z: c.z,
+        yaw: ahead,
+        dt: last ? 0.13 : (r * 0.75) / (c.speed + 52), // seconds from one patch to the next. The last one is gone in a moment; the others stay in sight for a while
+        k,
+        tall,
+        boom: this.little ? 0 : boom,
+        who: Math.max(0, this.cars.indexOf(c))
+      }
+    this.floods.push(f)
+    this.waves.push(f)
+    const loud = boom || last
     this.audio?.hit('flood', k, 0)
-    this.tape?.flood(c, k, this.floods[this.floods.length - 1])
-    this.movers.fire('flood', this.time) // whoever on this sheet has an opinion about colour
+    this.tape?.flood(c, k, loud ? f : null)
+    if (!loud) return
+    this.movers.fire('flood', t) // whoever on this sheet has an opinion about colour
+    if (boom) this.boomT = t
+    if (boom && !last) {
+      const p = this._along(f, 16)
+      this.punch(0.45 + 0.4 * k, p.x, c.y + 2, p.z)
+      this.audio?.hit('fireworks', 0.5 + 0.5 * k, 0)
+      this.tape?.boom(c, 0.5 + 0.5 * k)
+    }
+  }
+  /** Where the wave f is when it has come so many metres, or a place beside it: side metres to the left of the road. */
+  _along(f, far, side = 0, o = _spot) {
+    if (f.s !== null) return this.road.at(f.s + f.way * far, side, o)
+    const s = Math.sin(f.yaw),
+      co = Math.cos(f.yaw)
+    o.x = f.x + s * far + co * side
+    o.z = f.z + co * far - s * side
+    o.yaw = f.yaw
+    o.y = undefined // (as high as the land there, and as wide as a road)
+    o.w = undefined
+    return o
   }
   /** One step of every colour that is on its way. */
   _run(t) {
     for (const f of this.floods)
-      while (f.i < f.n && t >= f.t + f.i * 0.13) {
-        const far = f.r * (0.35 + 0.75 * f.i++),
-          p = f.s === null ? { x: f.x + Math.sin(f.yaw) * far, z: f.z + Math.cos(f.yaw) * far } : this.road.at(f.s + f.way * far, 0, _spot)
-        this.page.soak(p.x, p.z, f.r, 1, 0.9)
-        this._colour(p.x, p.z, f.r * 0.9)
-        this.crowd.cheer(t, p.x, p.z, f.r)
-        this.bangs.push([p.x, p.z])
+      while (f.i < f.n && t >= f.t + f.i * f.dt) {
+        const far = f.r * (0.35 + 0.75 * f.i),
+          { x, z } = this._along(f, far)
+        this.page.soak(x, z, f.r, 1, 0.9)
+        this._colour(x, z, f.r * 0.9)
+        this.crowd.cheer(t, x, z, f.r)
+        this.bangs.push([x, z])
+        if (f.k > 0.18 || f.boom) this._fountains(f, far, t)
+        // what is light and stands about loose. Not the whole street: something has to be left for the next one
+        if (f.boom && f.i > 0 && far < 46 + 22 * f.boom)
+          this.solids.blast(t, { x, z, y: this.ground.land(x, z) + 1.5, r: f.r * 0.62, power: [6, 8, 12][f.boom - 1], most: 5 }, f.who) // (12: pieces of houses)
+        f.i++
       }
     if (this.floods.length && this.floods[0].i >= this.floods[0].n) this.floods.shift()
+  }
+  /** On both sides of the road colour shoots up as the wave goes past. */
+  _fountains(f, far, t) {
+    const c = this.cars[f.who],
+      w = c.roadW / 2 + 1.6,
+      hues = huesOf(this.map),
+      tall = 6 + 8 * f.k + 3 * f.boom
+    for (const side of [w, -w]) {
+      const { x, z } = this._along(f, far + this.r.range(-4, 4), side + Math.sign(side) * this.r.range(0, 2)),
+        near = Math.hypot(x - c.x, z - c.z)
+      if (near > 190) continue
+      const y = this.ground.land(x, z),
+        hue = hues[1 + ((f.i + (side > 0 ? 2 : 0)) % 4)],
+        n = near < 90 ? 2 + f.boom : 1
+      for (let i = 0; i < n; i++)
+        this.puffs.add(
+          x,
+          y + 0.4,
+          z,
+          (0.7 + 0.5 * f.k) * (1 + i * 0.35),
+          this.r.range(-1.6, 1.6),
+          tall * (1 - i * 0.22),
+          this.r.range(-1.6, 1.6),
+          -1.2,
+          0.75 + 0.5 * f.k,
+          t,
+          hue,
+          1,
+          0.95
+        )
+      if (near < 110) this.splint.burst(x, y + 0.3, z, 5 + 5 * f.boom, 0.7 + 0.4 * f.boom, 0, tall * 0.8, 0, t)
+    }
+  }
+  /**
+   * While somebody slides, the colour keeps ahead of them: nothing at first, and with every step of the multiplier the front of it is farther down the street, until one drives into a town that has been painted long before one gets there.
+   * this.lead: so many metres it is in front just now.
+   */
+  _ahead(dt) {
+    const c = this.car,
+      m = this.score.mult
+    this.lead = Math.max(0, (this.lead || 0) - c.speed * dt) // the car catches up with it
+    if (m < 4 || !c.slide || !c.grounded || c.speed < 8 || Math.abs(c.d) > c.roadW / 2 + 8) return
+    const to = Math.min(170, (m - 3) * 8)
+    if (this.lead + 9 > to) return
+    this.lead = Math.max(this.lead + 9, 12)
+    const way = Math.cos(Math.atan2(c.vx, c.vz) - this.road.yaw[c.hint]) < 0 ? -1 : 1,
+      { x, z } = this.road.at(c.s + way * this.lead, 0, _spot),
+      r = 13 + Math.min(12, m * 0.5)
+    this.page.soak(x, z, r, 1, 0.8)
+    this._colour(x, z, r * 0.9)
+  }
+  /** For the page: the two latest waves that are on their way at this moment. Worked out from the clock, so an UNDO takes them back and the flip-book has them too. */
+  _crests() {
+    const U = this.page.u,
+      t = this.time,
+      at = U.uCrest.value,
+      how = U.uCrestK.value
+    let n = 0
+    if (this.chase.rough)
+      for (let i = this.waves.length; i-- && n < 2; ) {
+        const f = this.waves[i],
+          age = t - f.t
+        if (age < 0) continue
+        const run = (f.r * 0.75) / f.dt, // metres a second
+          all = f.n * f.r * 0.75
+        if (age > 8) break // (they are in the order in which they began, and none is on its way for longer)
+        const far = age * run
+        if (far > all + run * 0.55) continue
+        const { x, z, yaw } = this._along(f, far, 0, _crest),
+          w = f.s !== null && f.way < 0 ? -1 : 1
+        at[n].set(x, z, Math.sin(yaw) * w, Math.cos(yaw) * w)
+        how[n].set(
+          (0.25 + 1.9 * f.k) * clamp(age / 0.12) * clamp((all + run * 0.55 - far) / (run * 0.4)),
+          1 / (run * 0.5),
+          1 / (f.r * 1.5) ** 2,
+          far
+        )
+        n++
+      }
+    for (; n < 2; n++) how[n].x = 0
   }
   /** The horn: birds go up, and whoever is in the way makes room. */
   honk() {
@@ -726,10 +878,7 @@ export class Session {
     if (this.mode === 'show' || this.done) return
     const up = this.score.add(points, step)
     this.emit('pop', { text, points, x, y, z, kind })
-    if (up) {
-      this.emit('mult', this.score.mult)
-      this.audio?.word(this.score.mult)
-    }
+    if (up) this._rise()
   }
   _pan(x, z) {
     const e = this.cam.matrixWorld.elements,
@@ -785,7 +934,7 @@ export class Session {
         }
         if (near < 60 && !e.fall)
           this.splint.burst(e.x, e.y, e.z, Math.min(34, Math.round(5 + e.size * 6)), Math.min(3, e.size), c.vx * 0.55, 4, c.vz * 0.55, t)
-        if (e.by === 0 && big && !e.fall && c.speed > 9) this._loud(e, t)
+        if (e.by === 0 && big && !e.fall && c.speed > 9 && t - this.boomT > 0.8) this._loud(e, t) // (what a wave has thrown up makes no words: there is enough to look at)
         if (e.by === 0) {
           S.stats.smashed++
           if (!this.done && this.mode !== 'show') this.page.soak(e.x, e.z, 4 + e.size, 1, 1.2)
@@ -808,14 +957,17 @@ export class Session {
             }
             this.jolt = Math.max(this.jolt, 0.8)
           }
-          if (e.name && e.name !== 'nib' && shown++ < 2) this._pop(e.name.toUpperCase(), e.x, e.y + 1.2, e.z, e.score, 0.2)
+          if (t - this.boomT < 0.8)
+            this.splash += e.score * 0.5 // all of it together, when the wave has gone past
+          else if (e.name && e.name !== 'nib' && shown++ < 2) this._pop(e.name.toUpperCase(), e.x, e.y + 1.2, e.z, e.score, 0.2)
           else S.add(this.done ? 0 : e.score * 0.5, 0.05, 0.008)
         }
       } else if (e.type === 'toss') {
         this.audio?.hit(e.kind, 0.5 * vol, this._pan(e.x, e.z))
         if (e.by === 0) {
           S.stats.smashed++
-          if (shown++ < 1) this._pop((e.name || e.kind).toUpperCase(), e.x, e.y + 1, e.z, e.score || 10, 0.12)
+          if (t - this.boomT < 0.8) this.splash += e.score || 10
+          else if (shown++ < 1) this._pop((e.name || e.kind).toUpperCase(), e.x, e.y + 1, e.z, e.score || 10, 0.12)
         }
       } else if (e.type === 'knock') {
         if (vol > 0.2) this.audio?.hit(e.kind, e.strength * 0.5 * vol, this._pan(e.x, e.z))
@@ -824,12 +976,16 @@ export class Session {
         this.jolt = Math.max(this.jolt, e.strength)
         for (let i = 0; i < 3; i++) this._dust(e.x, e.y, e.z, 0.4, 0xffffff, 0.5, e.nx * 3, e.nz * 3)
         if (e.strength > 0.55) {
-          const p = S.smudge()
-          if (p > 150) this.emit('smudge', Math.round(p))
+          this._smudge()
         } else if (c.slide && e.tail && S.pts > 60) this._pop('KISSED THE WALL', e.x, e.y + 1.2, e.z, 90, 0.5)
       } else if (e.type === 'scrape' && e.by === 0) this.scrape = 1
     }
     E.length = 0
+    if (this.splash > 0 && t - this.boomT > 0.55) {
+      const p = this.road.at(c.s + 22, 0, _spot)
+      this._pop(this.map.splash || 'SPLASH', p.x, c.y + 3, p.z, Math.round(this.splash / 5) * 5, 0.5, 'big')
+      this.splash = 0
+    }
     for (const e of this.movers.events) {
       if (e.type === 'trigger') {
         if (e.sound) this.audio?.hit(e.sound, 0.75 * (e.vol ?? 1), this._pan(e.x, e.z))
@@ -844,8 +1000,7 @@ export class Session {
         this.audio?.hit(e.kind, clamp(0.3 + e.strength), this._pan(e.x, e.z))
         this.jolt = Math.max(this.jolt, e.strength)
         if (e.strength > 0.55) {
-          const p = S.smudge()
-          if (p > 150) this.emit('smudge', Math.round(p))
+          this._smudge()
         }
       }
     }
@@ -1097,6 +1252,7 @@ export class Session {
     this.movers.frame(this.time, this.cam.position.x, this.cam.position.z)
     this.ramps.frame(this.time)
     this.tools.frame(this.time, real)
+    this.surf?.frame(this.time)
     this.words.frame(this.time)
     const beat = this.audio?.beat?.()
     this.page.u.uStutter.value = this.chase.rough ? 1 : 0
@@ -1119,6 +1275,7 @@ export class Session {
     }
     this.ghost?.place(this.time, v, this.cam)
     this._punched()
+    this._crests()
     this.page.draw(this.cam, this.time, this.me ? null : real * (this.phase === 'rewind' ? 0 : this.scale)) // colour soaks in once a frame, however many look
     this.weather?.light(this.gl, this.cam)
     this.gl.clearDepth()
@@ -1308,8 +1465,7 @@ export class Session {
     else this._back(c)
     this.wetT = 0
     this.chase.snap(c)
-    const p = this.score.smudge()
-    if (p > 150) this.emit('smudge', Math.round(p))
+    this._smudge(true)
     this.emit('back')
   }
   _trace() {
@@ -1372,7 +1528,11 @@ export class Session {
     this._stand(lost ? this.home : null)
     this.hero.stains?.rewind(t)
     while (this.punches.length && this.punches[this.punches.length - 1].t > t) this.punches.pop()
-    for (let i = this.floods.length; i--; ) if (this.floods[i].t > t) this.floods.splice(i, 1) // (one list for both who drive: shortened, never replaced)
+    // (one list for both who drive: shortened, never replaced)
+    for (const L of [this.floods, this.waves]) for (let i = L.length; i--; ) if (L[i].t > t) L.splice(i, 1)
+    this.lead = 0
+    this.dentT = this.boomT = -9
+    this.splash = 0
     while (this.path.length && this.path[this.path.length - 1][3] > t) this.path.pop()
     this.airT = 0
     this.wetT = 0
@@ -1541,6 +1701,7 @@ export class Session {
     this.ramps.dispose()
     this.weather?.dispose()
     this.tools.dispose()
+    this.surf?.dispose()
     this.flocks.dispose()
     this.crowd.dispose()
     this.rivals?.dispose()
@@ -1553,6 +1714,7 @@ export class Session {
 const _v = new THREE.Vector3(),
   _g = {},
   _spot = {},
+  _crest = {},
   _p = new THREE.Vector3(),
   _a = new THREE.Vector3(),
   _q = new THREE.Quaternion(),

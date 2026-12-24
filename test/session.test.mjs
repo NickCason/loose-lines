@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { desk, drive, open, REST, to } from './headless.mjs'
 import { MODS } from '../src/maps/list.js'
 import { Flip, Tape } from '../src/race/replay.js'
+import { MOST, Score } from '../src/race/score.js'
 
 const kept = {}
 globalThis.localStorage = {
@@ -503,4 +504,95 @@ test('a game that is open in two windows forgets nothing', async () => {
   a.event('storage', { key: 'loose-lines' }) // what a browser tells the other windows
   a.game.save()
   assert.deepEqual(JSON.parse(kept['loose-lines']).nibs, { porto: [0, 1, 2] })
+})
+
+// ---- long chains
+const HZ = 1 / 120
+test('a multiplier has no lid: whoever holds on gets more, and gets it faster', () => {
+  const s = new Score(),
+    at = {}
+  for (let t = 0; t < 60; t += HZ) {
+    s.tick(HZ, { slide: true, speed: 30, beta: 0.55 }, true)
+    at[s.mult] ??= t
+  }
+  assert.ok(s.mult > 60, `after a minute in the gold: ×${s.mult}`)
+  assert.ok(at[10] > 8 && at[10] < 14, `×10 after ${at[10]} s`)
+  assert.ok(at[20] - at[10] < at[10], 'the next ten come sooner')
+  for (let i = 0; i < 1e4; i++) s.add(1, 1)
+  assert.equal(s.mult, MOST)
+})
+test('a long chain survives a longer straight', () => {
+  for (const [mult, secs] of [
+    [2, 1.5],
+    [12, 2.1],
+    [40, 2.65]
+  ]) {
+    const s = new Score()
+    s.add(100, mult - 1)
+    let t = 0
+    while (!s.tick(HZ, { slide: false, speed: 30, beta: 0 }, true)?.bank) t += HZ
+    assert.ok(t > secs && t < secs + 0.2, `×${mult} waited ${t.toFixed(2)} s`)
+  }
+})
+test('a wall ends a short chain and takes half of a long one, and one wall is one wall', async () => {
+  const s = new Score()
+  s.add(900, 3)
+  assert.equal(s.smudge(), 900)
+  assert.deepEqual([s.pts, s.mult], [0, 1])
+  s.add(900, 23)
+  assert.deepEqual(s.smudge(), { from: 24, to: 12 })
+  s.add(1, 0.01)
+  assert.deepEqual([s.pts, s.mult], [901, 12], 'and it goes on from there')
+  assert.equal(s.smudge(true), 901, 'unless one has to be carried back to the road')
+  const said = [],
+    S = await open('ring', { mode: 'free', emit: (e, d) => said.push([e, d]) })
+  go(S)
+  on(S, 1)
+  S.score.add(500, 23)
+  for (let i = 0; i < 5; i++) S._smudge()
+  assert.deepEqual(
+    said.filter(([e]) => e === 'dent').map(([, d]) => d),
+    [{ from: 24, to: 12 }]
+  )
+  S.dispose()
+})
+test('colour runs ahead while one is still sliding, every fifth step throws things in the air, and UNDO takes all of it back', async () => {
+  const S = await open('ring', { mode: 'free' }),
+    step = (m) => {
+      Object.assign(S.score, { pts: 400, steps: m - 1, mult: m, idle: 0 })
+      S._rise()
+      return S.waves[S.waves.length - 1]
+    }
+  go(S)
+  on(S, 2, bot(S))
+  const c = S.car,
+    p = S.road.at(62, 0, {})
+  c.place(p.x, p.y, p.z, p.yaw) // the first stack of crates stands thirty metres ahead
+  on(S, 0.1)
+  const broken = S.solids.log.length
+  assert.equal(step(2), undefined, 'the first steps are for the driver alone')
+  assert.equal(step(4).boom, 0)
+  const painted = S.painted
+  on(S, 0.8)
+  assert.ok(S.painted > painted, 'colour in front of the car')
+  assert.equal(S.solids.log.length, broken, 'a step only paints')
+  assert.ok(step(5).boom, 'and every fifth is a boom')
+  assert.equal(step(30).boom, 3, 'a bigger one later on')
+  on(S, 0.15)
+  S._crests()
+  const { value: K } = S.page.u.uCrestK
+  assert.ok(K[0].x > 0.3, 'the town jumps')
+  S.chase.rough = 0
+  S._crests()
+  assert.deepEqual([K[0].x, K[1].x], [0, 0], 'but not for those who have switched the shaking off')
+  S.chase.rough = 1
+  on(S, 1)
+  assert.ok(S.solids.log.length > broken, 'crates are in the air')
+  undo(S)
+  assert.equal(S.solids.log.length, broken, 'and are back')
+  assert.ok(S.waves.every((f) => f.t <= S.time) && S.floods.every((f) => f.t <= S.time), 'what has not happened runs nowhere')
+  // the longer the chain, the more of it
+  const L = [6, 12, 24, 36].map((m) => step(m)).map((f) => f.n * f.r)
+  assert.ok(L[0] < L[1] && L[1] <= L[2] && L[2] <= L[3], L.map(Math.round).join(' '))
+  S.dispose()
 })

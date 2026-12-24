@@ -232,12 +232,25 @@ vec3 gAt0 = vec3(1e5); // where the middle of the piece is now
   }
   gAt0 = c;
 }
+uniform vec4 uCrest[2], uCrestK[2]; // the colour that is running down the street just now (Session._crests): where its front is, x z, and which way it goes; how high it lifts things, 1 / how long the hump behind it is, 1 / how wide (squared), how far it has come
+float gLift = 0.;
+/** How high whatever stands at p is thrown as it passes: one jump, and a small one after it. */ float lift(vec2 p) {
+  float up = 0.;
+  for (int i = 0; i < 2; i++) {
+    vec4 f = uCrest[i], k = uCrestK[i];
+    vec2 d = f.xy - p;
+    float a = d.x * f.z + d.y * f.w, b = d.x * f.w - d.y * f.z, u = clamp(a * k.y, 0., 1.), v = clamp(a * k.y * 2. - 2., 0., 1.);
+    if (k.x > 0. && a < k.w) up += ((1. - u) * u + (1. - v) * v * .2) * max(1. - b * b * k.z, 0.) * k.x * 4.;
+  }
+  return up;
+}
 /**
  * The page opens like a pop-up book. Whatever stands on it is drawn lying flat, and folds up when the drawing has gone past: every level of it stays level, the way paper mechanisms work.
  * The front of the drawing gets faster the farther out it is, so the stretch over which things rise grows with the distance, and each takes about two thirds of a second.
  * How a thing leans just now: x z: how far for every metre of height, y: how much of that metre is left, w: from which height on.
  */ vec4 popUp(int id, vec4 o0) {
   vec4 lean = vec4(0., 1., 0., 1e5);
+  gLift = id > 0 ? lift(o0.xy) : 0.;
   if (id > 0 && uReveal.z < 1150.) {
     vec2 away = o0.xy - uReveal.xy;
     float d = length(away), late = fract(float(id) * .6180339), f = min(max(uReveal.z - 13. - d * (late * .12 + 1.3), 0.) / (d * 1.4 + 12.), 1.) - 1., a = f * f * (f * -4.05 - 2.55), way = sin(a) / max(d, 1.);
@@ -247,7 +260,7 @@ vec3 gAt0 = vec3(1e5); // where the middle of the piece is now
 }
 vec3 upright(vec3 p, vec4 lean) {
   float h = max(p.y - lean.w, 0.);
-  return vec3(lean.x * h + p.x, lean.y * h + min(p.y, lean.w), lean.z * h + p.z);
+  return vec3(lean.x * h + p.x, lean.y * h + min(p.y, lean.w) + gLift, lean.z * h + p.z);
 }
 ${JIG} //:vertex
 `
@@ -331,6 +344,7 @@ void main() {
     p = c + u;
   }
   if (town && whole) p = upright(p, popUp(id, o0));
+  else if (uRole == PUPPET) p.y += lift(iA.xz);
   vec4 v = viewMatrix * vec4(p.x, p.y * uStands.x + uStands.y, p.z, 1.);
   gl_Position = projectionMatrix * v;
   vN = n;
@@ -457,6 +471,10 @@ void main() {
     vec4 lean = popUp(id, o0);
     A = upright(A, lean);
     B = upright(B, lean);
+  } else if (uRole == PUPPET) {
+    float up = lift(iA.xz);
+    A.y += up;
+    B.y += up;
   }
   show -= show * gGone;
   // ---- from A to B, as the reader sees it

@@ -1,10 +1,9 @@
 // Sound, tested as numbers: the engine's DSP runs here in Node, the one-shots are plain functions, the music is files on disk.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { GameAudio, mend, pieceFor } from '../src/audio/index.js'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { GameAudio, lean, mend, pieceFor, tuneOf } from '../src/audio/index.js'
 import { bake, LOOPS, NAMES, rateOf, variants } from '../src/audio/foley.js'
-import { room } from '../src/audio/scenes.js'
 
 const SR = 48000
 let Car
@@ -201,10 +200,6 @@ test('every one-shot bakes clean', () => {
     }
 })
 test('what goes round for ever has no seam', () => {
-  // the gallery at night goes round once a minute
-  const ear = room(4000, 0),
-    minute = 60 * 4000
-  for (let i = 4000 * 2.5; i + minute < ear.length; i++) assert.equal(ear[i + minute], ear[i])
   for (const n in LOOPS) {
     const x = bake(n, 0, 24000),
       steps = Array.from(x, (y, i) => Math.abs(y - x[(i + x.length - 1) % x.length]))
@@ -329,6 +324,42 @@ test('any name gets a piece of music, and always the same one', () => {
   assert.equal(pieceFor('brush', index), 'sumi')
   assert.equal(pieceFor(2, index), 'works')
 })
+test('the first piece is fetched before the first touch, and only once', async () => {
+  const was = globalThis.fetch,
+    asked = [],
+    index = JSON.parse(text('../public/audio/music.json'))
+  let lost = false
+  globalThis.fetch = async (f) => {
+    asked.push(f.split('/').pop())
+    if (lost) throw new Error('no network')
+    return { ok: true, json: async () => index, arrayBuffer: async () => new ArrayBuffer(8) }
+  }
+  try {
+    const a = new GameAudio({ base: '/audio/' })
+    await a.ahead()
+    assert.deepEqual(asked, [], 'nobody has asked for music')
+    await a.music('menu')
+    lost = true
+    await a.ahead()
+    lost = false
+    asked.length = 0
+    await a.ahead()
+    assert.deepEqual(asked, ['music.json', ...index.gallery.stems], 'one lost request is not for ever')
+    a.ctx = { decodeAudioData: (d, ok) => ok({ sampleRate: 48000, length: 0, numberOfChannels: 2 }) }
+    const piece = await a.load('gallery')
+    assert.equal(piece.buffers.length, index.gallery.stems.length)
+    assert.equal(asked.length, 1 + index.gallery.stems.length, 'what is here already is not fetched again')
+    assert.deepEqual(a.files, {}, 'and not kept twice')
+    const quiet = new GameAudio({ base: '/audio/' })
+    quiet.setVolumes({ music: 0 })
+    await quiet.music('menu')
+    asked.length = 0
+    await quiet.ahead()
+    assert.deepEqual(asked, [], 'who plays without music does not pay for it')
+  } finally {
+    globalThis.fetch = was
+  }
+})
 test('a loop is mended where its two ends meet', () => {
   const info = { loopStart: 0.1, loopLength: 1 },
     copy = (i) => Math.sin(i / 40) + 0.2 * Math.sin(i * i), // the same tune, and noise that is never the same twice
@@ -349,33 +380,31 @@ test('a loop is mended where its two ends meet', () => {
   }
   mend(short, info)
 })
-test('layers that take turns follow the rota, and never leave the room empty', () => {
-  const index = JSON.parse(text('../public/audio/music.json'))
-  for (const id in index) {
-    const info = index[id]
-    if (!info.rests) continue
-    for (const [stem, n, k, from, to] of info.rests)
-      assert.ok(info.stems[stem] && k >= 0 && k < n && from >= 0 && from < to && to <= info.bars, `${id}: ${[stem, n, k, from, to]}`)
-    const stems = info.stems.map((_, i) => {
-      const told = []
-      return { i, told, rest: { gain: { setTargetAtTime: (v, t) => told.push([v, t]) } } }
-    })
-    GameAudio.prototype.rota.call({ playing: { stems } }, info, 0)
-    for (const { told } of stems)
-      told.forEach(([v, t], j) => assert.ok(v === j % 2 && (!j || t > told[j - 1][1]), 'one leaves, then it comes back'))
-    const bar = 240 / info.bpm,
-      level = ({ told }, t) => told.findLast((x) => x[1] <= t)?.[0] ?? 1
-    let alone = 0
-    for (let b = 0; b < info.bars * 12; b++) {
-      const t = (info.introBars + b + 0.5) * bar
+test('the game goes to the key of a song that somebody brought along', () => {
+  const scale = (key, major) => (major ? [0, 2, 4, 5, 7, 9, 11] : [0, 2, 3, 5, 7, 8, 10]).map((n) => (n + key) % 12),
+    inside = (notes, key, major) => notes.every((n) => scale(key, major).includes((n + 120) % 12))
+  for (const major of [false, true])
+    for (let key = 0; key < 12; key++) {
+      const info = { key, major },
+        by = lean(info),
+        tune = tuneOf(info)
+      // what bells and the like are made of, in minor and in major
+      const notes = major ? [2, 6, 9, 4, 11] : [2, 5, 7, 9, 0]
       assert.ok(
-        stems.some((s) => level(s, t)),
-        `${id}: silence in bar ${b}`
+        Math.abs(by) <= 2 &&
+          inside(
+            notes.map((n) => n + by),
+            key,
+            major
+          ),
+        `${key} ${major}: bells ${by}`
       )
-      alone = stems.slice(1).some((s) => level(s, t)) ? 0 : alone + 1
-      assert.ok(alone <= 8, `${id}: nothing but footsteps for ${alone} bars at bar ${b}`)
+      assert.ok(tune[0] % 12 === key && inside(tune, key, major), `${key} ${major}: the horn plays ${tune}`)
+      assert.ok(tune[0] >= 57 && tune[0] <= 68, 'and stays a horn')
     }
-  }
+  assert.equal(lean({}), 0)
+  assert.deepEqual(tuneOf({}), tuneOf(null))
+  assert.equal(tuneOf(undefined)[0], 62, 'on its own it is in D')
 })
 test('the documents name every sound', () => {
   const path = ['../docs/public/SOUND.md', '../docs/SOUND.md'].find((p) => existsSync(new URL(p, import.meta.url))),
@@ -429,18 +458,18 @@ test('without any audio support the game still runs', async () => {
 })
 test('the music is all there, small enough, and loops inside its files', () => {
   const dir = new URL('../public/audio/', import.meta.url),
-    index = JSON.parse(readFileSync(new URL('music.json', dir)))
+    index = JSON.parse(readFileSync(new URL('music.json', dir))),
+    size = { own: 0, songs: 0 }
   for (const id in index) {
     const m = index[id],
       length = m.introBars * (240 / m.bpm) + m.loopLength
-    assert.ok(m.stems.length >= 2 && m.stems.length <= 3, id)
-    assert.ok(m.loopLength >= 40 && m.loopLength <= 72)
+    // a song that somebody brought along may be there whole, in one piece
+    assert.ok(m.stems.length >= (m.song ? 1 : 2) && m.stems.length <= 3, id)
+    assert.ok(m.loopLength >= 40 && m.loopLength <= (m.stems.length < 2 ? 260 : m.song ? 100 : 72), `${id}: ${m.loopLength} s`)
+    assert.ok(Math.abs(m.loopLength - (m.bars * 240) / m.bpm) < 0.02, `${id}: whole bars, or the lamps would drift away from it`)
+    assert.ok(m.key === undefined || (Number.isInteger(m.key) && m.key >= 0 && m.key < 12), id)
     assert.equal(m.chords.length, m.bars * 2, 'a chord for every half bar')
     assert.equal(m.lead.length, m.bars * 8)
-    assert.ok(
-      !m.pan || (m.pan.length === m.stems.length && m.pan.every((x) => Math.abs(x) <= 1)),
-      id + ' knows where its loudspeakers stand'
-    )
     assert.ok(m.cuts.length >= 4, id + ' has places to cut a film')
     m.cuts.forEach(([t, w], i) => assert.ok(t >= 0 && t < length && w >= 1 && w <= 3 && (!i || t > m.cuts[i - 1][0]), `${id}: cut ${i}`))
     assert.ok(
@@ -449,12 +478,20 @@ test('the music is all there, small enough, and loops inside its files', () => {
     )
     for (const sr of [48000, 44100, 32000])
       assert.ok(Math.abs(m.loopLength * sr - Math.round(m.loopLength * sr)) < 1e-6, 'whole samples at ' + sr)
-    for (const f of m.stems.filter((f) => f.endsWith('.m4a'))) {
+    for (const f of m.stems) {
       const b = readFileSync(new URL(f, dir)),
         i = b.indexOf('mvhd'),
         secs = b.readUInt32BE(i + 20) / b.readUInt32BE(i + 16)
       assert.ok(secs > m.loopStart + m.loopLength + 0.1, `${f}: ${secs}`)
+      size[m.song ? 'songs' : 'own'] += b.length
+      if (m.song) assert.ok(b.length < 3.6e6, `${f} is ${(b.length / 1e6).toFixed(1)} MB, and people wait for it`)
     }
   }
-  assert.ok(readdirSync(dir).reduce((s, f) => s + statSync(new URL(f, dir)).size, 0) < 9e6)
+  assert.ok(size.own < 9e6 && size.songs < 40e6, JSON.stringify(size))
+  const used = new Set(Object.values(index).flatMap((m) => m.stems))
+  assert.deepEqual(
+    readdirSync(dir).filter((f) => f.endsWith('.m4a') && !used.has(f)),
+    [],
+    'nothing lies about that nobody plays'
+  )
 })

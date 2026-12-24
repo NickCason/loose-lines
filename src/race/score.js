@@ -1,5 +1,11 @@
 import { clamp } from '../core/math.js'
 import { GOLD } from '../ink/ring.js'
+/** As high as two digits go. Nobody is stopped before that: a multiplier with a lid on it tells people to let go. */
+export const MOST = 99
+/** From here on a chain does not end at a wall: it loses half its multiplier, and goes on. */
+const TOUGH = 6
+/** So many seconds may pass without anything happening before a chain is cashed in: the longer it has become, the longer the straight that it survives. */
+export const patience = (mult) => 1.5 + Math.min(1.2, (mult - 1) * 0.06)
 /** Points, chains and the ink bottle. A chain grows while you slide, smash and scare people; it is banked when you calm down and smudged when you hit something that does not give. */
 export class Score {
   constructor() {
@@ -37,7 +43,7 @@ export class Score {
     this.steps += step
     this.idle = 0
     this.ink = clamp(this.ink + ink)
-    const m = Math.min(10, 1 + Math.floor(this.steps))
+    const m = Math.min(MOST, 1 + Math.floor(this.steps))
     const up = m > this.mult
     this.mult = m
     return up
@@ -64,7 +70,7 @@ export class Score {
       this.longest = Math.max(this.longest, this.slideT)
       up = this.add(
         this.angle * c.speed * dt * 7 * w,
-        dt * (0.26 + (g ? 0.5 : 0.1)),
+        dt * (0.26 + (g ? 0.5 : 0.1)) * (1 + Math.min(1, (this.mult - 1) / 30)), // it climbs, and the higher it is the faster
         dt * (0.06 + (g ? 0.22 : 0.07)) * clamp(c.speed / 22, 0.4, 1.3)
       )
     } else {
@@ -75,7 +81,7 @@ export class Score {
       }
       this.idle += grounded ? dt : 0
     }
-    if (this.pts > 0 && this.idle > 1.5) return { bank: this.bank(), up }
+    if (this.pts > 0 && this.idle > patience(this.mult)) return { bank: this.bank(), up }
     return up ? { up } : null
   }
   bank() {
@@ -91,12 +97,19 @@ export class Score {
     this.idle = 0
     return { v, m, p }
   }
-  smudge() {
-    const p = this.pts
+  /** Something hard has been hit. all: it is over, however long it was. Returns the points that are gone, or, if the chain has only lost half its multiplier, { from, to }. */
+  smudge(all = false) {
+    const p = this.pts,
+      m = this.mult
+    this.idle = 0
+    if (!all && m >= TOUGH) {
+      this.mult = m >> 1
+      this.steps = this.mult - 1
+      return { from: m, to: this.mult }
+    }
     this.pts = 0
     this.mult = 1
     this.steps = 0
-    this.idle = 0
     return p
   }
 }

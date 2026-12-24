@@ -1,7 +1,7 @@
 // Every one-shot in the game, baked from arithmetic into short mono buffers. No Web Audio here, so Node can test it.
 // bake(name, variant, sampleRate) -> Float32Array, peak 1. How loud it is in the game is decided in index.js.
 import { BAR, bounce, dice, glass, hit, late, Sheet, splinters, swell, TAU } from './sheet.js'
-import { hall, room, SCENES } from './scenes.js'
+import { hall, SCENES } from './scenes.js'
 import { VOICES } from './voices.js'
 const { sin, exp, max, min, abs, pow, tanh, PI } = Math
 
@@ -688,9 +688,9 @@ export function bake(name, variant, sr) {
 export const pack = (x) => Int16Array.from(x, (y) => Math.round(y * 32767))
 
 // The same file is its own worker, so baking never costs the game a frame.
-// Asked for names it bakes them, one message for each; asked for the room or the hall of the gallery (scenes.js) it draws that, one message for each ear.
+// Asked for names it bakes them, one message for each; asked for the hall of the gallery (scenes.js) it draws its echo, one message for each ear.
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
-  const PLACES = { room, hall }
+  const PLACES = { hall }
   self.onmessage = ({ data: { sr, names = [], place } }) => {
     for (const name of names)
       for (let v = 0; v < variants(name); v++) {

@@ -41,27 +41,38 @@ if (Q.has('map') || Q.has('little')) {
   })
   if (Q.has('skip')) game.session.skip = true
 } else if (!ui.invite(invited())) await ui.begin(game) // unless somebody sent a drawing, or a lap
+audio?.ahead()
 // Now that the first picture is up: install, and fetch the big files behind the player's back
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   const S = navigator.serviceWorker
   /** A newer version may be here in full already. If nobody has touched anything yet, show it now; otherwise it is there at the next start. */
-  const renew = async (w) => {
-    if (w?.state !== 'installed' || !S.controller) return
-    const newest = (await caches.keys()).filter((n) => n.startsWith('loose-lines-')).pop(),
-      mine = newest && (await (await caches.open(newest)).match(import.meta.url))
-    if (mine || !ui.untouched || sessionStorage.getItem('renewed')) return
-    sessionStorage.setItem('renewed', 1) // once is enough, whatever happens
+  const renew = async () => {
+    if (!S.controller) return
+    let newest = null,
+      at = 0
+    for (const n of await caches.keys()) {
+      const since = +((await (await caches.match('./whole/' + n, { cacheName: 'loose-slips' }))?.text()) || 0) // see sw.js
+      if (since > at) [newest, at] = [n, since]
+    }
+    if (!newest || (await caches.match(import.meta.url, { cacheName: newest }))) return // this is the one
+    if (!ui.untouched || sessionStorage.getItem('renewed') === newest) return
+    sessionStorage.setItem('renewed', newest) // once for every version is enough, whatever happens
     location.reload()
   }
-  const watch = (w) => w?.addEventListener('statechange', () => renew(w).catch(() => {}))
+  // Phones drive the light models, computers the fine ones. And whoever has asked their browser to save data gets nothing they have not opened.
+  const not = matchMedia('(pointer: coarse)').matches ? /\/car\/[a-z]+\.glb/ : /_lo\.glb/,
+    rest = (w) => navigator.connection?.saveData || w?.postMessage({ rest: true, not, from: import.meta.url })
+  // A new worker takes over as soon as everything of it is here. It may have done so before this line
+  S.addEventListener('controllerchange', () => {
+    rest(S.controller)
+    renew().catch(() => {})
+  })
   S.register('./sw.js')
     .then((r) => {
-      r.addEventListener('updatefound', () => watch(r.installing))
-      watch(r.installing)
-      return renew(r.waiting)
+      r.waiting?.postMessage({ go: true })
+      r.update().catch(() => {}) // the browser would look by itself, but it takes its time
+      return renew()
     })
     .catch(() => {})
-  // Phones drive the light models, computers the fine ones. And whoever has asked their browser to save data gets nothing they have not opened.
-  const not = matchMedia('(pointer: coarse)').matches ? /\/car\/[a-z]+\.glb/ : /_lo\.glb/
-  if (!navigator.connection?.saveData) S.ready.then((r) => r.active?.postMessage({ rest: true, not }))
+  S.ready.then((r) => rest(r.active))
 }

@@ -1,12 +1,31 @@
 // What is written on the page while you drive. Two strips of drafting tape carry the facts; the chain is lettered straight on the sky, because the car owns everything below it.
 // Costs next to nothing per frame: text is only touched when it changes, everything that moves is a transform, and one-shot things (pop-ups, stamps) are handed to the browser's own animations.
 import { GRADES } from '../race/rivals.js'
+import { patience } from '../race/score.js'
 import { crayon } from './crayon.js'
 import { row as nibrow } from './nibs.js'
 import { area, box, brush, clock, dress, DRAW, el, line, loop, num, rnd, streaks, width } from './ink.js'
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
   NS = 'xmlns="http://www.w3.org/2000/svg"'
-const WORDS = { 2: 'loose', 4: 'looser', 6: 'very loose', 8: 'freehand', 10: 'off the page' }
+const WORDS = {
+  2: 'loose',
+  4: 'looser',
+  6: 'very loose',
+  8: 'freehand',
+  10: 'off the page',
+  12: 'unsupervised',
+  15: 'out of hand',
+  20: 'wall to wall',
+  25: 'high tide',
+  30: 'no white left',
+  35: 'open a window',
+  40: 'unframeable',
+  45: 'who taught you',
+  50: 'masterpiece',
+  60: 'call the museum',
+  75: 'priceless',
+  99: 'out of numbers'
+}
 /** Which of the small words are the great ones. */
 const RANK = { gold: 1, big: 2 }
 /** Below this height (px) a picture has room for one small word at a time: half a phone that lies on its side. */
@@ -174,6 +193,7 @@ export class Hud {
     const { W, H, tall, slim } = this.ui,
       { tl, tr } = this.$
     this.grow = tall ? 0.036 : 0.032
+    this.most = 1.22 + (H < 480 ? 5.5 : 11) * this.grow
     const l = tl.offsetLeft + tl.offsetWidth,
       r = tr.offsetLeft
     this.room = tall ? W - 46 : slim ? W - 94 : W - 2 * Math.max(l, r > 0 ? W - r : 0, 60) - 30
@@ -431,10 +451,13 @@ export class Hud {
       }
   }
   next(total) {
-    const g = NEXT.find((x) => total < x[0])
+    // whoever has all the stamps has nobody left to beat but themselves
+    const { map, mode } = this.ui.game.session,
+      best = this.ui.game.set.best[[map.id, mode, map.mood?.id].filter(Boolean).join(':')]?.score || 0,
+      g = NEXT.find((x) => total < x[0]) || (total < best && [best, 'mine'])
     if (this.set('goal', g ? g[0] : 0, () => {})) {
       this.$.pos.textContent = g ? num(g[0]) : 'approved'
-      this.$.lap.textContent = g ? 'next stamp' : 'keep drawing'
+      this.$.lap.textContent = g ? (g[1] === 'mine' ? 'your best' : 'next stamp') : best ? 'your best yet' : 'keep drawing'
     }
   }
   // ---- pencil notes at the right moment of the first drives, then never again
@@ -522,14 +545,15 @@ export class Hud {
     this.text('total', this.shown > 0 || S.mode === 'drift' ? num(this.shown) : '')
     if (!on) return
     const m = k.mult,
-      base = 1 + (m - 1) * this.grow + (k.inGold ? 0.1 : 0),
+      size = Math.min(m, 10) - 1 + clamp((m - 10) / 20) * 4, // past ten it grows on, only slower
+      base = 1 + size * this.grow + (k.inGold ? 0.1 : 0),
       heat = clamp(k.angle * 1.1) * clamp(m / 6, 0.25, 1)
     this.vs += ((base - this.sc) * 260 - this.vs * 17) * dt
     this.sc += this.vs * dt
     this.rot += (clamp(c.beta * -9, -9, 9) - this.rot) * Math.min(1, dt * 7)
-    const j = calm ? 0 : heat * (1.4 + m * 0.34) * this.ui.shake,
+    const j = calm ? 0 : heat * (1.4 + Math.min(m, 16) * 0.34) * this.ui.shake,
       t = this.t
-    $.swing.style.transform = `translate(${(Math.sin(t * 61) * j).toFixed(1)}px,${(Math.sin(t * 47 + 1) * j).toFixed(1)}px) rotate(${(this.rot + Math.sin(t * 39) * j * 0.25).toFixed(2)}deg) scale(${(Math.min(clamp(this.sc, 0.5, 1.22 + 9 * this.grow), this.full ? this.room / this.full : 9) / 1.5).toFixed(3)})` // set half as large again as it is shown, so that it stays sharp when it swells
+    $.swing.style.transform = `translate(${(Math.sin(t * 61) * j).toFixed(1)}px,${(Math.sin(t * 47 + 1) * j).toFixed(1)}px) rotate(${(this.rot + Math.sin(t * 39) * j * 0.25).toFixed(2)}deg) scale(${(Math.min(clamp(this.sc, 0.5, this.most), this.full ? this.room / this.full : 9) / 1.5).toFixed(3)})` // set half as large again as it is shown, so that it stays sharp when it swells
     if (this.tl && !k.gold) this.held(0)
     if (this.k % 3 === 2) {
       const t = num(k.pts)
@@ -543,18 +567,20 @@ export class Hud {
     if (
       this.set('m', m, () => {
         $.x.textContent = '×' + m
-        $.chain.dataset.heat = m >= 10 ? 4 : m >= 7 ? 3 : m >= 4 ? 2 : m >= 2 ? 1 : 0
+        $.chain.dataset.heat = m >= 30 ? 7 : m >= 20 ? 6 : m >= 15 ? 5 : m >= 10 ? 4 : m >= 7 ? 3 : m >= 4 ? 2 : m >= 2 ? 1 : 0
       })
     )
       this.rings(m)
-    const left = clamp(1 - (k.idle - 0.12) / 1.38)
+    const left = clamp(1 - (k.idle - 0.12) / (patience(m) - 0.12))
     this.set('fuse', Math.round(left * 50), () => {
       $.fuse.style.transform = `scaleX(${left.toFixed(3)})`
       $.fuse.classList.toggle('short', left < 0.45)
     })
   }
+  /** Nine rings to every ten steps. Then they begin again, in another colour. */
   rings(m) {
-    this.$.rings.forEach((p, i) => p.classList.toggle('on', i < m - 1))
+    const n = m > 10 ? (m - 1) % 10 : m - 1
+    this.$.rings.forEach((p, i) => p.classList.toggle('on', i < n))
   }
   /** the slide is at the angle it wants to be held at */
   gold(on) {
@@ -572,21 +598,44 @@ export class Hud {
     g[0].parentNode.style.transform = this.ui.tall || this.ui.slim ? '' : `translateX(${((1 - used / 156) * 100).toFixed(1)}%)`
   } // on a wide screen the strokes stand against the number
   mult(m) {
-    this.vs += 7 + m * 0.5
-    const w = WORDS[m]
-    if (w) {
-      const e = this.$.word
-      e.textContent = w
-      e.animate(
-        [
-          { opacity: 0, transform: 'translate(-50%,-6px) scale(1.7) rotate(-7deg)' },
-          { opacity: 1, transform: 'translate(-50%,0) scale(1) rotate(-3deg)', offset: 0.14 },
-          { opacity: 1, transform: 'translate(-50%,0) scale(1.03) rotate(-3deg)', offset: 0.7 },
-          { opacity: 0, transform: 'translate(-50%,8px) scale(1) rotate(-3deg)' }
-        ],
-        { duration: 1300, easing: 'ease-out' }
-      )
-    }
+    this.vs += 7 + Math.min(m, 16) * 0.5
+    if (WORDS[m]) this._word(WORDS[m])
+    if (m % 5 || this.ui.still) return
+    // something has gone off
+    this.vs += 9
+    this.$.mul.animate(
+      [
+        { transform: 'scale(2.1) rotate(-14deg)' },
+        { transform: 'scale(.92) rotate(3deg)', offset: 0.3 },
+        { transform: 'scale(1.06) rotate(-1deg)', offset: 0.55 },
+        { transform: 'none' }
+      ],
+      { duration: 520, easing: 'cubic-bezier(.2,.8,.3,1)' }
+    )
+  }
+  /** A word under the number. */
+  _word(w) {
+    const e = this.$.word
+    e.textContent = w
+    e.animate(
+      [
+        { opacity: 0, transform: 'translate(-50%,-6px) scale(1.7) rotate(-7deg)' },
+        { opacity: 1, transform: 'translate(-50%,0) scale(1) rotate(-3deg)', offset: 0.14 },
+        { opacity: 1, transform: 'translate(-50%,0) scale(1.03) rotate(-3deg)', offset: 0.7 },
+        { opacity: 0, transform: 'translate(-50%,8px) scale(1) rotate(-3deg)' }
+      ],
+      { duration: 1300, easing: 'ease-out' }
+    )
+  }
+  /** A wall in the middle of a long chain: half the multiplier is gone, and it goes on. */
+  dent({ from, to }) {
+    this.vs -= 10
+    this._word(`×${from}, now ×${to}`)
+    this.ui.sound('deny')
+    this.$.mul.animate(
+      [0, -7, 6, -4, 2, 0].map((x) => ({ transform: `translateX(${x}px) rotate(${x * 1.4}deg)` })),
+      { duration: 420 }
+    )
   }
   bank({ v, m, p }) {
     if (v < 120) {

@@ -268,6 +268,7 @@ export class Two {
       case 'bank':
       case 'held':
       case 'smudge':
+      case 'dent':
         one?.hud[name](d)
         return true
       case 'gold':

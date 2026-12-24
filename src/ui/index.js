@@ -757,6 +757,9 @@ export class UI {
       case 'smudge':
         H.smudge(d)
         break
+      case 'dent':
+        H.dent(d)
+        break
       case 'lap':
         H.lap(d, S)
         this.tell(`Lap ${d.lap}`)

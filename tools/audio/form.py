@@ -4,45 +4,20 @@ THE MOTIF, four bars, 3+3+2 and then a long note. It steps out, hangs, steps out
     D4:3 A4:3 F5:2 | E5:8 | E4:3 Bb4:3 G5:2 | F5:3 E5:3 D5:2
 Porto Storto swings it over Dm6 Gm6 A7b9 Dm6. Sumi keeps to D E F A Bb, so its G becomes A. The Works drops the third bar to E flat. In Blackout a wall
 of saws says it over a bass that walks down from D to G. The Margins has it in the old church mode, with B natural. In The Quiet Planet every step is a
-slide, and Issue No. 1 shouts it in brass. In the gallery somebody practises it at half speed, over the chords of the cafe on the radio. The fridge door
-has it in D major, one finger at a time.
+slide, and Issue No. 1 shouts it in brass. The fridge door has it in D major, one finger at a time.
 All are in D, and each says which chord sounds when, so the game's own notes (gold, word, horn) are always at home.
 
 STEMS. rhythm and melody are the ink. colour is the watercolour: it comes in with a long chain or a slide held in the gold, and drains again.
-Blackout has pulse, band and colour instead, and the chain switches on both of the last. The gallery has room, tune and colour, and they come and go by
-themselves, because it is left on for a long time."""
+Blackout has pulse, band and colour instead, and the chain switches on both of the last.
+
+What somebody has brought along as a finished song is not in here: see song_in.py."""
 
 # bpm, bars in the loop, bars of introduction (played once), swing (0.5 is straight), seed.
 # cuts: where a film may be cut, [bar, beat, strength]. 3 is a door slamming, 2 a new part, 1 a good moment. Bar 0 is where the loop begins; the introduction has
 #       negative bars. Beats are written straight and swung with the piece.
-# rests: when a layer sits out, for pieces that stay on for a long time: [stem, n, k, bar it leaves, bar it is back] - in rounds k, k + n, k + 2n ...
-#       still: it does not follow setIntensity.   major: the third is F sharp.
-# drawn: layers that are no files. The game draws them itself (room in src/audio/scenes.js); here they are only rendered to be measured with the rest.
+# still: it does not follow setIntensity.   major: the third is F sharp.
 # enter: the chain at which each stem comes in (0: always there). Without it: the third at 5.
 FORM = {
-    # Only heard through the radio of the gallery, so it has the gallery's tempo, length and chords
-    'cafe': dict(bpm=96, bars=24, intro=1, swing=0.64, seed=52, cuts=[]),
-    'gallery': dict(
-        bpm=96,
-        bars=24,
-        intro=1,
-        seed=77,
-        still=True,
-        drawn=['room'],
-        enter=[0, 0, 0],
-        rests=[
-            [0, 3, 1, 4, 14],
-            [1, 6, 2, 0, 16],
-            [1, 6, 3, 0, 24],
-            [1, 6, 5, 8, 24],
-            [2, 6, 0, 0, 24],
-            [2, 6, 1, 0, 7],
-            [2, 6, 4, 0, 7],
-            [2, 6, 4, 16, 24],
-            [2, 6, 5, 0, 7],
-        ],
-        cuts=[(0, 0, 2), (2, 0, 1), (4, 0, 1), (8, 0, 2), (12, 0, 1), (14, 0, 1), (16, 0, 2), (20, 0, 1), (22, 0, 1)],
-    ),
     'porto': dict(
         bpm=208,
         bars=40,
@@ -232,7 +207,7 @@ FORM = {
         cuts=[(0, 0, 2), (3, 2.5, 3), (4, 2, 1), (8, 0, 2), (11, 0, 1), (12, 0, 2), (13, 2.5, 3), (14, 0, 1), (16, 0, 3), (19, 3, 1)],
     ),
 }
-ORDER = ['gallery', 'porto', 'sumi', 'works', 'blackout', 'margins', 'quiet', 'issue', 'fridge']
+ORDER = ['porto', 'sumi', 'works', 'blackout', 'margins', 'quiet', 'issue', 'fridge']
 
 
 def seconds(form, bpm, bar, beat):
@@ -246,5 +221,5 @@ def facts(name, bpm):
     """What of this goes into music.json."""
     form = FORM[name]
     out = {'cuts': [[round(seconds(form, bpm, bar, beat), 3), w] for bar, beat, w in form['cuts']]}
-    out.update({k: form[k] for k in ('rests', 'enter', 'still', 'major') if form.get(k)})
+    out.update({k: form[k] for k in ('enter', 'still', 'major') if form.get(k)})
     return out

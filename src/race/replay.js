@@ -30,7 +30,7 @@ const SUB = 4,
   CUT = 1 << 11,
   JUMP = 1.44 // physics steps per note; "this car was put down somewhere else"; square of a step no car can make by driving (1.2 m in 1/120 s)
 const NQ = 9,
-  NM = 16,
+  NM = 17,
   NG = 2,
   ANG = 32767 / Math.PI,
   LEAN = 20000,
@@ -242,8 +242,7 @@ export class Tape {
         (c.brakeLight ? 8 : 0) |
         ((c.gear & 7) << 4) |
         (Math.max(0, SURFACES.indexOf(c.surf)) << 7) |
-        (this.cut & (1 << i) ? CUT : 0) |
-        (i < this.people ? (this._seat(i).score.mult & 15) << 12 : 0)
+        (this.cut & (1 << i) ? CUT : 0)
       Q[q++] = q16(c.fold, ONE) // how much of a paper plane it is
     }
     for (let k = 0; k < this.people; k++) {
@@ -265,6 +264,7 @@ export class Tape {
       Q[q++] = q16(me.as?.edge ?? 0, LEAN)
       Q[q++] = two(c, 0)
       Q[q++] = two(c, 2) // edge: what the session told the sound about the tyres; then the wheels in their arches
+      Q[q++] = me.score.mult
     }
     Q[q++] = q16(S.page.u.uSkySoak.value, ONE)
     Q[q++] = q16(Math.min(1300, S.page.u.uReveal.value.z), 25)
@@ -495,6 +495,10 @@ export class Tape {
     this._sound(WHAT.car, 'flood', 0, k, 0, c.x, c.y, c.z)
     if (f) this.notes.push({ t: this.S.time, e: 'flood', d: { ...f }, who: Math.max(0, this.S.cars.indexOf(c)) })
   }
+  /** Every fifth step of a chain something goes off (Session._rise). */
+  boom(c, k) {
+    if (this.on) this._sound(WHAT.car, 'fireworks', 0, k, 0, c.x, c.y, c.z)
+  }
   /** The giant of the sheet wakes. */
   wakes(c) {
     if (this.on) this._sound(WHAT.car, 'waking', 0, 0.8, 0, c.x, c.y, c.z)
@@ -658,7 +662,7 @@ export class Tape {
     o.edge = Math.max(0, this._ch(q++, u) / LEAN)
     o.speed = Math.hypot(o.vx, o.vz)
     this._wheels(o, q, u, this.S.cars[k])
-    o.mult = (Q[this.r1 * w + k * NQ + 7] >> 12) & 15
+    o.mult = Q[this.r1 * w + q + 2]
     q = this.page
     o.sky = (Q[this.r1 * w + q] + (Q[this.r2 * w + q] - Q[this.r1 * w + q]) * u) / ONE
     q++
@@ -714,7 +718,7 @@ export class Tape {
     o.slide = !!(b & 1)
     o.grounded = !!(b & 2)
     o.cut = !!(b & CUT)
-    o.mult = (b >> 12) & 15
+    o.mult = Q[m + 16]
     o.surf = SURFACES[(b >> 7) & 15]
     o.yaw = Q[q] / ANG
     o.speed = Math.hypot(Q[m], Q[m + 1]) / VEL

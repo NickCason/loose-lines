@@ -124,11 +124,12 @@ export class Solids {
     this._drop(i, time, imp, by, 1)
     if (this.page) this.page.shadowDirty = true
   }
-  /** Whatever can be broken within r metres goes, the nearest first. power: how fast a car would have to be (m/s) to do the same. by: who gets the points for it; -1 is nobody. */
-  blast(t, { x, y = null, z, r, power = 14 }, by = -1) {
+  /** Whatever can be broken within r metres goes, the nearest first. power: how fast a car would have to be (m/s) to do the same. most: no more than so many. by: who gets the points for it; -1 is nobody. */
+  blast(t, { x, y = null, z, r, power = 14, most = Infinity }, by = -1) {
     const S = this.d.solids,
       seen = new Set(),
-      from = this.log.length
+      from = this.log.length,
+      near = []
     for (let a = Math.floor((x - r) / C); a <= Math.floor((x + r) / C); a++)
       for (let b = Math.floor((z - r) / C); b <= Math.floor((z + r) / C); b++)
         for (const i of this.grid.get(a * 8192 + b) || []) {
@@ -140,23 +141,28 @@ export class Solids {
             far = Math.hypot(dx, dz) || 1,
             d = Math.max(0, far - Math.max(S[o + 2], S[o + 3]) * 0.7)
           if (d > r || S[o + 7] > power || (y !== null && (S[o + 6] < y - r || S[o + 5] > y + r))) continue
-          const k = 1 - d / r,
-            v = 8 + 12 * k,
-            at = t + d * 0.015
-          if (S[o + 11] & 4)
-            this.toss(
-              i,
-              at,
-              (dx / far) * v,
-              5 + 6 * k,
-              (dz / far) * v,
-              (hash2(i, 3) - 0.5) * 14,
-              (hash2(i, 5) - 0.5) * 9,
-              (hash2(i, 7) - 0.5) * 14,
-              by
-            )
-          else this.smash(i, at, [x, y ?? S[o + 5], z], [(dx / far) * v, 6 + 8 * k, (dz / far) * v], by)
+          near.push({ i, o, dx, dz, far, d })
         }
+    near.sort((a, b) => a.d - b.d)
+    for (const { i, o, dx, dz, far, d } of near.slice(0, most)) {
+      if (this.broken[i]) continue // it stood on something that has gone just before it
+      const k = 1 - d / r,
+        v = 8 + 12 * k,
+        at = t + d * 0.015
+      if (S[o + 11] & 4)
+        this.toss(
+          i,
+          at,
+          (dx / far) * v,
+          5 + 6 * k,
+          (dz / far) * v,
+          (hash2(i, 3) - 0.5) * 14,
+          (hash2(i, 5) - 0.5) * 9,
+          (hash2(i, 7) - 0.5) * 14,
+          by
+        )
+      else this.smash(i, at, [x, y ?? S[o + 5], z], [(dx / far) * v, 6 + 8 * k, (dz / far) * v], by)
+    }
     for (let k = from; k < this.log.length; k++) this.log[k].t = t // it happened now, however late it shows: an UNDO takes back all of it or nothing
   }
   _drop(i, time, imp, by, lev) {

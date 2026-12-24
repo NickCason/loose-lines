@@ -1,11 +1,11 @@
-// Sound and music for Loose Lines. Everything heard is synthesised by this folder; see docs/SOUND.md.
+// Sound and music for Loose Lines. Every noise is synthesised by this folder; the music is in public/audio. See docs/SOUND.md.
 //
 //   const a = new GameAudio(); await a.unlock()      from the first tap or key
 //   a.update(dt, state)                              every frame
 //
 // state, beyond the brief: rpm 0 is idle, 1 the limiter. timeScale 0 silences the car (pause). Optional, and worth sending:
 //   edge   how near the rear tyres are to their best grip: 1 is there, above it they slide. This is what makes the groan come before the slide
-//   chain  the multiplier, 1 to 10. From 5 up the music's third layer comes in; without it the calls to word() are used
+//   chain  the multiplier, 1 to 99. From 5 up the music's third layer comes in; without it the calls to word() are used
 //
 // Two players on one screen have two cars:
 //   a.second(dt, state, pan)       every frame, after update(); null when there is only one again. The first car moves over to the other side
@@ -233,8 +233,13 @@ const TUNE = {
   minor: [62, 69, 77, 76, 64, 70, 79, 77, 76, 74],
   major: [62, 69, 78, 76, 64, 71, 79, 78, 76, 74]
 }
-const ROOM = 'room', // a stem of this name is not in a file
-  FLOOD = 0.15, // how loud the colour of the longest chain runs out over the town
+// The game itself is in D. A song that somebody brought along (tools/audio/song_in.py) keeps the key it was made in, info.key, 0 for C, and the game goes to it.
+// How many semitones, the short way, from a key to that of the song:
+const steps = (key, info) => (((info?.key ?? key) - key + 17) % 12) - 5
+// The horn goes all the way. Bells and the like stay as near as they can to what they are: their notes (D F G A C) are as much at home in G and in A
+export const lean = (info) => [2, 7, 9].map((key) => steps(key, info)).reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a))
+export const tuneOf = (info) => TUNE[info?.major ? 'major' : 'minor'].map((n) => n + steps(2, info))
+const FLOOD = 0.15, // how loud the colour of the longest chain runs out over the town
   HALL = 0.4 // how loud the echo of the great hall is at its fullest
 const DM9 = 0b1000110101 | (2 << 12) // C D E F A, on D: what the glass sings when no music is playing
 
@@ -364,6 +369,7 @@ export class GameAudio {
     this.bank = {}
     this.voices = []
     this.pieces = {}
+    this.files = {}
     this.playing = null
     this.want = null
     this.queue = {}
@@ -799,10 +805,10 @@ export class GameAudio {
     }
   }
 
-  // How fast to read a sound that is one note, so that it is one of the chord
+  // How fast to read a sound with a note in it, so that it is at home in the music; and one that is nothing but a note, so that it is one of the chord
   inTune(kind) {
     const note = NOTE[kind]
-    if (!note) return 1
+    if (!note) return pitch(lean(this.playing?.info), 0)
     const c = this.chord()
     for (let d = 0; d < 7; d++) for (const m of [note + d, note - d]) if ((c >> m % 12) & 1) return pitch(m, note)
     return 1
@@ -821,18 +827,18 @@ export class GameAudio {
     this.play(SKID[kind] || 'touch', SKID[kind] ? 0.1 : 0.15, this.who(n).pan, rate)
   }
   ui(name) {
-    if (name in UI) this.play(name, UI[name], 0, name === 'tick' || name === 'draw' ? 0.95 + 0.1 * Math.random() : 1, 0, true)
+    if (name in UI) this.play(name, UI[name], 0, name === 'tick' || name === 'draw' ? 0.95 + 0.1 * Math.random() : this.inTune(name), 0, true)
   }
 
   // The horn. Once is a horn. Again and again, quickly, is the tune of the game, one note for every press.
   horn(n = 0) {
     if (!this.live) return
     const t = this.ctx.currentTime,
-      tune = this.playing?.info.major ? TUNE.major : TUNE.minor,
+      tune = tuneOf(this.playing?.info),
       { driver, pan } = this.who(n)
     driver.hornN = t - driver.hornAt < 1.3 ? driver.hornN + 1 : 0
     driver.hornAt = t
-    if (driver.hornN === 0) this.play('horn', 0.23, pan)
+    if (driver.hornN === 0) this.play('horn', 0.23, pan, this.inTune('horn'))
     else this.play('toot', 0.24, pan, pitch(tune[(driver.hornN - 1) % tune.length], 65))
   }
 
@@ -907,7 +913,8 @@ export class GameAudio {
   word(mult = 2) {
     if (!this.live) return
     const t = this.ctx.currentTime,
-      k = clamp(Math.round(mult) - 2, 0, 12)
+      up = Math.max(0, Math.round(mult) - 2),
+      k = up <= 10 ? up : 5 + ((up - 11) % 8) // it climbs, and goes on climbing: after the top of the keyboard it begins again a little lower
     if (!this.told) {
       this.chain = mult
       this.chainAt = t + 6
@@ -1118,11 +1125,30 @@ export class GameAudio {
 
   // ---- music
 
+  // What is known about every piece
+  get table() {
+    return (this.index ??= fetch(file(this.base + 'music.json')).then((r) => r.json()))
+  }
+  // A file on its way, or here already
+  send(f) {
+    return (this.files[f] ??= fetch(file(this.base + f)).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))))
+  }
+  // Nothing may sound before somebody touches the page, but what will be wanted then can be on its way: a song is three megabytes
+  async ahead() {
+    if (this.ctx || this.want === null || !(this.vol.music * this.vol.master)) return
+    try {
+      const index = await this.table
+      await Promise.all(index[pieceFor(this.want, index)].stems.map((f) => this.send(f)))
+    } catch {
+      this.index = null
+      this.files = {} // it is tried again when it is needed
+    }
+  }
+
   async load(id) {
-    const info = (await this.index)[id]
+    const info = (await this.table)[id]
     const get = async (f) => {
-      if (f === ROOM) return this.draw(ROOM, 16000) // enough for shoes
-      const d = await (await fetch(file(this.base + f))).arrayBuffer()
+      const d = await this.send(f).finally(() => delete this.files[f])
       return new Promise((ok, no) => {
         const p = this.ctx.decodeAudioData(d, ok, no)
         p?.catch?.(no)
@@ -1131,8 +1157,7 @@ export class GameAudio {
     return { info, buffers: (await Promise.all(info.stems.map(get))).map((b) => mend(b, info)) }
   }
 
-  // The gallery at night is not a file: who walks about there is drawn when it is needed (see room in scenes.js), and so is the echo of the hall.
-  // Without a worker nobody walks and nothing answers, and nothing else is missing
+  // The echo of a great hall is not a file: it is drawn when it is needed (see hall in scenes.js). Without a worker nothing answers, and nothing else is missing
   draw(place, sr) {
     const c = this.ctx,
       nobody = () => c.createBuffer(1, 1, c.sampleRate)
@@ -1184,8 +1209,7 @@ export class GameAudio {
       id = null
     if (this.want !== null) {
       try {
-        this.index ??= fetch(file(this.base + 'music.json')).then((r) => r.json())
-        id = pieceFor(name, await this.index)
+        id = pieceFor(name, await this.table)
         if (this.playing?.id === id) return
         piece = await (this.pieces[id] ??= this.load(id))
       } catch {
@@ -1203,7 +1227,7 @@ export class GameAudio {
         s.fade.gain.setTargetAtTime(0, t, 0.35)
         s.src.stop(t + 2.2)
       }
-    for (const k in this.pieces) if (k !== id) delete this.pieces[k] // decoded, a map's music is 60 MB: keep one
+    for (const k in this.pieces) if (k !== id) delete this.pieces[k] // decoded, a piece is 60 to 80 MB: keep one
     this.playing = null
     if (!piece) return
     const { info, buffers } = piece,
@@ -1215,8 +1239,7 @@ export class GameAudio {
       stems: buffers.map((buffer, i) => {
         const src = c.createBufferSource(),
           tone = c.createBiquadFilter(),
-          fade = c.createGain(),
-          rest = c.createGain()
+          fade = c.createGain()
         src.buffer = buffer
         src.loop = true
         src.loopStart = info.loopStart
@@ -1225,39 +1248,13 @@ export class GameAudio {
         tone.Q.value = 0.4
         tone.frequency.value = 20000
         fade.gain.value = 0
-        src.connect(tone).connect(fade).connect(rest)
-        // a stem that is one loudspeaker has one channel, and stands where it is put
-        const side = info.pan?.[i] && c.createStereoPanner?.()
-        if (side) side.pan.value = info.pan[i]
-        ;(side ? rest.connect(side) : rest).connect(this.haze)
+        src.connect(tone).connect(fade).connect(this.haze)
         src.start(t)
-        return { src, tone, fade, rest, i, on: 0, wanted: -99 }
+        return { src, tone, fade, i, on: 0, wanted: -99 }
       })
     }
-    if (info.rests) this.rota(info, t)
     if (this.ts !== 1) this.spin(this.playing, this.ts < 0 ? 0.35 : this.pitch)
     this.colour(old ? 0.4 : 0.02)
-  }
-
-  // Pieces that stay on for a long time let their layers sit out in turn, so that an hour of them is not one minute sixty times.
-  // info.rests: [stem, n, k, bar it leaves, bar it is back], in the rounds k, k + n, k + 2n ... All of it is laid down at once, because in a menu nobody
-  // calls update().
-  rota(info, t) {
-    const bar = 240 / info.bpm,
-      begin = t + info.introBars * bar
-    for (const { i, rest } of this.playing.stems) {
-      const mine = info.rests.filter((r) => r[0] === i)
-      let on = true
-      for (let b = 0; mine.length && b < info.bars * 90; b++) {
-        const round = Math.floor(b / info.bars),
-          at = b % info.bars
-        const plays = !mine.some(([, n, k, from, to]) => round % n === k && at >= from && at < to)
-        if (plays === on) continue
-        on = plays
-        // the colour is a radio behind a door, and doors take their time; the tune must not miss its first note
-        rest.gain.setTargetAtTime(+on, begin + b * bar - 0.06, i === 2 ? 1.2 : on ? 0.03 : 0.4)
-      }
-    }
   }
 
   spin(piece, rate) {

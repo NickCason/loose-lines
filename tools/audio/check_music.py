@@ -19,7 +19,9 @@ def decode(f):
 
 
 for name, m in J.items():
-    files = [f for f in m['stems'] if f.endswith('.m4a')]
+    if m.get('song'):
+        continue  # song_in.py has measured it
+    files = m['stems']
     y = sum(x[: min(map(len, X))] for X in [[decode(f'{P}/{f}') for f in files]] for x in X)
     a, L = round(m['loopStart'] * 48000), round(m['loopLength'] * 48000)
     bar = 240 / m['bpm']
