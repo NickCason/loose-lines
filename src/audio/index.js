@@ -240,6 +240,7 @@ const steps = (key, info) => (((info?.key ?? key) - key + 17) % 12) - 5
 export const lean = (info) => [2, 7, 9].map((key) => steps(key, info)).reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a))
 export const tuneOf = (info) => TUNE[info?.major ? 'major' : 'minor'].map((n) => n + steps(2, info))
 const FLOOD = 0.15, // how loud the colour of the longest chain runs out over the town
+  GHOST = 0.32, // how loud a layer of a song is that waits for a chain, behind its wall
   HALL = 0.4 // how loud the echo of the great hall is at its fullest
 const DM9 = 0b1000110101 | (2 << 12) // C D E F A, on D: what the glass sings when no music is playing
 
@@ -827,7 +828,8 @@ export class GameAudio {
     this.play(SKID[kind] || 'touch', SKID[kind] ? 0.1 : 0.15, this.who(n).pan, rate)
   }
   ui(name) {
-    if (name in UI) this.play(name, UI[name], 0, name === 'tick' || name === 'draw' ? 0.95 + 0.1 * Math.random() : this.inTune(name), 0, true)
+    if (name in UI)
+      this.play(name, UI[name], 0, name === 'tick' || name === 'draw' ? 0.95 + 0.1 * Math.random() : this.inTune(name), 0, true)
   }
 
   // The horn. Once is a horn. Again and again, quickly, is the tune of the game, one note for every press.
@@ -1087,7 +1089,7 @@ export class GameAudio {
       c = i?.chords
     if (!c) return DM9
     const k = Math.floor((this.place + (later * (this.playing.r?.to ?? 1) * i.bpm) / 60) / 2) // slow motion slows the music as well
-    return c[k < 0 ? 0 : k % c.length] ?? DM9
+    return (k < 0 ? i.opening?.at(k) : c[k % c.length]) ?? c[0] ?? DM9 // opening: the chords before the loop, for a song that takes its time to begin
   }
   // The k-th note up from `floor` (MIDI) that belongs to it
   tone(k, floor, c = this.chord()) {
@@ -1107,6 +1109,7 @@ export class GameAudio {
   }
   // Layers that wait for a chain. As a rule that is the third, the colour: it floods in with a long chain or a slide in the gold, and drains slowly.
   // A piece can say otherwise: enter: [0, 2, 5] switches the second layer on at x2 and the third at x5
+  // The opening of a song is played as it was made; and what waits in a song is not gone, one hears it as through a wall
   bloom(t) {
     const p = this.playing,
       enter = p.info.enter || ENTER,
@@ -1115,10 +1118,10 @@ export class GameAudio {
       const from = enter[s.i]
       if (!from) continue
       if (chain >= from || (this.glass?.on && s.i === p.stems.length - 1)) s.wanted = t
-      const want = t - s.wanted < (from < 5 ? 5 : 1.6) ? 1 : 0
+      const want = t - s.wanted < (from < 5 ? 5 : 1.6) || (p.info.song && this.place < 0) ? 1 : 0
       if (want !== s.on) {
         s.on = want
-        s.fade.gain.setTargetAtTime(want ? this.loudness(s) : 0, t, want ? 0.4 : 1.5)
+        this.turn(s, want ? 0.4 : 1.5)
       }
     }
   }
@@ -1227,7 +1230,7 @@ export class GameAudio {
         s.fade.gain.setTargetAtTime(0, t, 0.35)
         s.src.stop(t + 2.2)
       }
-    for (const k in this.pieces) if (k !== id) delete this.pieces[k] // decoded, a piece is 60 to 80 MB: keep one
+    for (const k in this.pieces) if (k !== id) delete this.pieces[k] // decoded, a piece is 60 to 110 MB: keep one
     this.playing = null
     if (!piece) return
     const { info, buffers } = piece,
@@ -1277,21 +1280,24 @@ export class GameAudio {
   }
   // Stem 0 is drums and bass, stem 1 the tune, stem 2 the colour (see bloom). Quiet: the band next door. Full: in the room.
   colour(k) {
-    const p = this.playing
-    if (!p) return
-    const t = this.ctx.currentTime,
-      enter = p.info.enter || ENTER,
-      open = this.openness ** 0.7
-    for (const s of p.stems) {
-      if (!enter[s.i] || s.on) s.fade.gain.setTargetAtTime(this.loudness(s), t, k)
-      s.tone.frequency.setTargetAtTime(s.i === 1 ? 1700 * 11 ** open : 1100 * 17 ** open, t, k)
-    }
+    if (this.playing) for (const s of this.playing.stems) this.turn(s, k)
+  }
+  // One layer as loud and as open as it should be now
+  turn(s, k) {
+    const { song, enter = ENTER } = this.playing.info,
+      t = this.ctx.currentTime,
+      open = this.openness ** 0.7,
+      waits = enter[s.i] && !s.on
+    s.fade.gain.setTargetAtTime(waits ? (song ? GHOST : 0) : this.loudness(s), t, k)
+    // (a song has been mixed by somebody already: the door to its room stands further open)
+    s.tone.frequency.setTargetAtTime(song ? (waits ? 600 : 3000 * 6.7 ** open) : s.i === 1 ? 1700 * 11 ** open : 1100 * 17 ** open, t, k)
   }
   get openness() {
     return this.playing.info.still ? 1 : this.level
   }
   loudness(s) {
     const x = this.openness
+    if (this.playing.info.song) return s.i === 0 ? 0.75 + 0.25 * x : 0.55 + 0.45 * x
     return s.i === 0 ? 0.6 + 0.4 * x : s.i === 1 ? 0.45 + 0.55 * x : 1
   }
 }

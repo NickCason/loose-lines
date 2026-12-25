@@ -285,17 +285,52 @@ test('a toot, and every note of a flood, belong to the chord that is playing whe
     a.playing = { info }
     a.play = (name, gain, pan, rate, delay = 0) => at[name] && heard.push([name, midi(rate, at[name]), delay])
     const inside = (note, later) => {
-      const half = Math.floor((beat + (later * info.bpm) / 60) / 2) % info.chords.length
-      return (info.chords[half] >> note % 12) & 1
+      const half = Math.floor((beat + (later * info.bpm) / 60) / 2)
+      return ((half < 0 ? info.opening.at(half) : info.chords[half % info.chords.length]) >> note % 12) & 1
     }
-    for (beat = 0; beat < info.bars * 4; beat += 0.7) {
+    const before = info.opening?.length || 0
+    assert.equal(before % 2, 0)
+    if (info.opening) assert.equal(before, info.introBars * 2, id + ': a chord for every half bar before the loop')
+    for (beat = before * -2; beat < info.bars * 4; beat += 0.7) {
       assert.ok(inside(midi(a.inTune('toot'), 65), 0), `${id}: a toot at beat ${beat}`)
       heard.length = 0
-      a.flood(0.2 + 0.8 * ((beat * 7) % 1), 0)
+      a.flood(0.2 + 0.8 * Math.abs((beat * 7) % 1), 0)
       assert.ok(heard.length >= 2)
       for (const [name, note, delay] of heard) assert.ok(inside(note, delay), `${id}: ${name} ${note} at beat ${beat}`)
     }
   }
+})
+test('a layer that waits for a chain: silent in a piece of the game, a ghost in a song, and all there in its opening', () => {
+  const param = () => ({ v: 0, setTargetAtTime(v) { this.v = v } }), // prettier-ignore
+    play = (info) => {
+      const a = new GameAudio({ base: '/audio/' })
+      a.ctx = { currentTime: 0 }
+      a.at = 0
+      Object.defineProperty(a, 'place', { get: () => a.at })
+      a.playing = { info, stems: [0, 1].map((i) => ({ i, on: 0, wanted: -99, fade: { gain: param() }, tone: { frequency: param() } })) }
+      a.level = 0.8
+      a.colour(0)
+      a.step = (place, chain, t) => {
+        Object.assign(a, { at: place, chain, chainAt: t })
+        a.ctx.currentTime = t
+        a.bloom(t)
+        return a.playing.stems[1]
+      }
+      return a
+    }
+  let a = play({ enter: [0, 2] })
+  assert.equal(a.step(-4, 1, 1).fade.gain.v, 0, 'a piece of the game keeps it back from the first beat')
+  assert.ok(a.step(8, 2, 2).fade.gain.v > 0.8)
+  assert.equal(a.step(30, 1, 12).fade.gain.v, 0)
+  a = play({ enter: [0, 2], song: 'x' })
+  assert.ok(a.step(-4, 1, 1).fade.gain.v > 0.85, 'a song begins as it was made')
+  let s = a.step(8, 1, 20)
+  assert.ok(s.fade.gain.v > 0.1 && s.fade.gain.v < 0.5 && s.tone.frequency.v < 1000, 'then it is behind the wall')
+  a.colour(0)
+  assert.ok(s.tone.frequency.v < 1000, 'and stays there while one drives faster')
+  s = a.step(40, 3, 30)
+  assert.ok(s.fade.gain.v > 0.85 && s.tone.frequency.v > 9000, 'until somebody lights the street')
+  assert.ok(a.playing.stems[0].fade.gain.v > 0.9, 'the beat has been there all the time')
 })
 test('any name gets a piece of music, and always the same one', () => {
   const index = JSON.parse(text('../public/audio/music.json'))
@@ -465,7 +500,9 @@ test('the music is all there, small enough, and loops inside its files', () => {
       length = m.introBars * (240 / m.bpm) + m.loopLength
     // a song that somebody brought along may be there whole, in one piece
     assert.ok(m.stems.length >= (m.song ? 1 : 2) && m.stems.length <= 3, id)
-    assert.ok(m.loopLength >= 40 && m.loopLength <= (m.stems.length < 2 ? 260 : m.song ? 100 : 72), `${id}: ${m.loopLength} s`)
+    assert.ok(m.loopLength >= 40 && m.loopLength <= 260, `${id}: ${m.loopLength} s`)
+    const heap = (length + 0.5) * m.stems.length * 48000 * 2 * 4
+    assert.ok(heap < 112e6, `${id}: ${(heap / 1e6).toFixed(0)} MB in the head of a phone`)
     assert.ok(Math.abs(m.loopLength - (m.bars * 240) / m.bpm) < 0.02, `${id}: whole bars, or the lamps would drift away from it`)
     assert.ok(m.key === undefined || (Number.isInteger(m.key) && m.key >= 0 && m.key < 12), id)
     assert.equal(m.chords.length, m.bars * 2, 'a chord for every half bar')
@@ -473,7 +510,7 @@ test('the music is all there, small enough, and loops inside its files', () => {
     assert.ok(m.cuts.length >= 4, id + ' has places to cut a film')
     m.cuts.forEach(([t, w], i) => assert.ok(t >= 0 && t < length && w >= 1 && w <= 3 && (!i || t > m.cuts[i - 1][0]), `${id}: cut ${i}`))
     assert.ok(
-      m.chords.every((c) => c & 4095 && c >> 12 < 12 && (c >> (c >> 12)) & 1),
+      [...m.chords, ...(m.opening || [])].every((c) => c & 4095 && c >> 12 < 12 && (c >> (c >> 12)) & 1),
       'every root is in its chord'
     )
     for (const sr of [48000, 44100, 32000])

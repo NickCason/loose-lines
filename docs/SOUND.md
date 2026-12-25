@@ -11,26 +11,30 @@ Every noise you hear is made by the code in `src/audio/`: no samples, no recordi
 
 ## The music
 
-The museum, where you sit in the car at night and take your time, has a song: “After Closing Time”, noir lounge jazz, three and a half minutes and then again.
-
-The sheets have one four-bar tune, and a piece of its own for every place that knows it:
+Five places have a song:
 
 | | |
 |---|---|
-| Porto Storto | gypsy-jazz surf |
-| Sumi Pass | taiko and shamisen over drum and bass |
-| The Works | industrial electro for hammers and steel pipes |
-| Blackout | one filtered pulse and the ghost of the tune, until the chain switches the power back on: big drums, a bass that walks, a wall of synthesisers, neon |
+| The museum, where you sit in the car at night and take your time | “After Closing Time”: noir lounge jazz, three and a half minutes and then again |
+| Porto Storto | “Crooked Harbour”: gypsy jazz meets surf rock, at 230 beats a minute |
+| Sumi Pass | “One Long Brushstroke”: drum and bass with taiko, shamisen and flute, and a drop when the road begins to climb |
+| The Works | “Subject to Change”: industrial electro for hammers and steel pipes |
+| Blackout | “Night Shift”: darksynth. After its opening there are only drums, bass and the ghost of a tune; from ×2 on the synthesisers light up with the street |
+
+On a sheet a song runs in two layers, drums with bass and everything else. At walking pace you hear it through a door that is not quite open; speed and a long chain open it, and the tune comes forward. It is heard from its beginning, and later goes round from the first big part to the last.
+
+The other sheets still have pieces made of code. They share one four-bar tune:
+
+| | |
+|---|---|
 | The Margins | hurdy-gurdy, shawm, frame drum, a few monks, and a drummer from the wrong century |
 | The Quiet Planet | one slide guitar, a long echo, a slow deep groove, and a great deal of space |
 | Issue No. 1 | a chase: walking bass, bongos, three deep in brass, organ stabs, a hand on the cymbal |
 | The fridge door | a toy box, one finger at a time, in major |
 
-Each piece is two or three files that run together. As a rule the third layer waits for a chain of ×5 or a slide in the gold, and drains away afterwards. In Blackout the second waits as well, for ×2.
+Each of these is two or three files that run together. The third layer waits for a chain of ×5 or a slide in the gold, and drains away afterwards. They are composed as data (`tools/audio/pieces/`, one file each, with their facts in `form.py`), played by instruments built from models of strings, bars, pipes and throats (`band.py`) and rendered by `tools/audio/make_music.py`. The same seed gives the same sound.
 
-All of these are composed as data (`tools/audio/pieces/`, one file each, with their facts in `form.py`), played by instruments built from models of strings, bars, pipes and throats (`band.py`) and rendered by `tools/audio/make_music.py`. The same seed gives the same sound.
-
-**A finished song comes in** through `tools/audio/song_in.py`. It makes the tempo even (a band breathes by a few thousandths, but the lamps of the game count on), corrects the pitch if the song lies a few cents beside 440, lets it begin on the first beat of a bar, and writes down for every half bar which chord sounds. The song keeps its key and the game goes to it: gold, words, floods and the horn choose their notes from the chord of the moment, so they are at home in any song. For a sheet it takes the song apart into drums with bass and the rest (Demucs, an open neural network, does the separating), and looks for the two bars between which one can jump back without anybody noticing. Then it listens to its own work and says how many milliseconds the beats lie beside the count.
+**A finished song comes in** through `tools/audio/song_in.py`. It finds the beat, the first beat of the bar, the key and the chords by itself, makes the tempo even, for the lamps of the game count on (a band that only breathes is read a little faster and slower; one that gets faster all the way is stretched, so that the pitch stays), and writes down for every half bar which chord sounds. The song keeps its key and the game goes to it: gold, words, floods and the horn choose their notes from the chord of the moment, so they are at home in any song. For a sheet it takes the song apart (Demucs, an open neural network, does the separating), can leave out some bars of a long one, and makes the joint of the loop in the file. Then it listens to its own work and says how many milliseconds the beats lie beside the count.
 
 A sheet that has no piece of its own, such as a drawn one, gets that of its style; a name nobody has heard of always gets the same one.
 

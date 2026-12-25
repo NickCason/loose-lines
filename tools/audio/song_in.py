@@ -1,18 +1,26 @@
 """Take in a song that somebody has played, or had made, and put it in the place of one of the game's own pieces.
 
-python song_in.py <piece> <song.wav|m4a|mp3> [--whole] [--bpm 128] [--loop 17:49] [--first 2] [--layers 2] [--title "..."] [--rate 112] [--dry]
+python song_in.py <piece> <song.wav|m4a|mp3> [--whole] [--bpm 128] [--first 2] [--begin 2] [--skip 33:58] [--loop 17:49] [--layers 2] [--enter 0,2] [--slam 9,73] [--title "..."] [--rate 112] [--dry]
     piece     whose place it takes: gallery porto sumi works blackout margins quiet issue fridge
-    --whole   all of it, from the first note to the last, and then again. Without it a loop is cut out of the middle, and the song is taken apart into
-              layers, drums with bass first and then the rest, so that the game can hold something back until somebody deserves it
-    --bpm     about how fast it is, if that is not known to form.py or if it is taken for half or twice that
-    --loop    from which bar to which, counted from 1, instead of the two that fit together best
-    --first   which beat of the count (0 to 3.5) is the first of a bar, if the ear says something else than the numbers
+    --whole   all of it, from the first note to the last, and then again: for a place where one stays. Without it, for a sheet, it is heard from its beginning up
+              to the end of a loop, and then the loop goes round; and it is taken apart into layers, drums with bass first and then the rest, so that the game can
+              hold something back until somebody deserves it
+    --bpm     about how fast it is, if that is not known to the game or if it is taken for half or twice that
+    --first   which beat of the count (0 to 3.5) is the first of a bar, if the ear says something else than the numbers. Then all bars are counted from 1, the first
+              one being that in which the song begins, and they keep their numbers whatever is cut out:
+    --begin   with which bar
+    --skip    from the first of these bars straight to the second, for a song that is longer than a phone should keep in its head. Several: 33:58,70:74
+    --loop    from which bar to which, instead of the two that fit together best
+    --slam    the bars with which the biggest moments of the song begin, for the films
+    --enter   the chain at which every layer comes in (0: always there)
     --dry     only say what would be done
 
 What happens to it:
-    tempo     is made even. A band breathes by a few thousandths, but the lamps of the game and the cuts of its films count on
+    tempo     is made even, for the lamps of the game and the cuts of its films count on. If a band breathes by a few thousandths, it is simply read a little faster
+              or slower. If it gets faster all the way, that would bend the pitch, and it is stretched instead (stretch.py)
     pitch     stays what it is, but for a few cents if the whole song lies beside the A of the game (440). Its key may be any: the game follows
     begins    on the first beat of a bar, and is as loud as the game's own pieces
+    loop      goes back where the music is most like itself, and the joint is made in the file, not in the browser
     chords    are written down for every half bar, because the game's own notes (gold, words, horn, floods) are chosen from the chord of the moment
 And then it is measured again, as the game will hear it: whether the beats are where the game counts them, and whether the notes that the game may choose are
 really in the music. Read that line; the rest is only the way there.
@@ -30,6 +38,7 @@ from scipy.ndimage import uniform_filter1d
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from codec import encode
+from stretch import stretched
 
 OUT = os.path.join(HERE, '../../public/audio')
 SR = 48000  # what the files are read at
@@ -89,7 +98,70 @@ def attacks(x):
     return out / (np.percentile(out, 99.5) + 1e-9)
 
 
+def pace(e, about):
+    """How fast the song is, near what was asked for, and how that changes: beats a minute for every moment. Songs that somebody has had made keep to the tempo
+    they were asked for only roughly, and some of them get faster all the way."""
+    r = LOW / HOP
+    y = uniform_filter1d(e, 5)
+    y = y - uniform_filter1d(y, int(r))
+    T = np.exp(np.arange(np.log(55), np.log(270), 0.0008))
+    lags = 60 / T[:, None] * r * np.arange(1, 5)
+
+    def fits(z):
+        """How well the song looks like itself one, two, three and four beats later, for every tempo."""
+        ac = np.fft.irfft(np.abs(np.fft.rfft(z, 2 * len(z))) ** 2)[: int(lags.max()) + 2]
+        return np.interp(lags, np.arange(len(ac)), ac / (ac[0] + 1e-9)).mean(1)
+
+    w, step = int(16 * r), int(3 * r)
+    at = np.arange(0, max(1, len(y) - w), step)
+    F = np.array([fits(y[a : a + w]) for a in at])
+    # as asked for, or up to a sixth beside it: half of it and twice of it fit as well, and are not meant
+    far = np.log(T / about)
+    all_ = np.maximum(F, 0).mean(0) * np.exp(-0.5 * (far / 0.09) ** 2)
+    main = T[int(np.argmax(uniform_filter1d(all_, 25)))]
+    near = np.abs(np.log(T / main)) < 0.06
+    # from window to window it changes by a hundredth at the most, and not for nothing
+    G = F[:, near]
+    G = G / (np.percentile(G.max(1), 75) + 1e-9)
+    n, far = G.shape[1], 12
+    best, came = G[0], []
+    for row_ in G[1:]:
+        o = np.array([np.pad(best, far, constant_values=-9)[far + m : far + m + n] - 0.01 * abs(m) for m in range(-far, far + 1)])
+        j = o.argmax(0)
+        came.append(j - far)
+        best = o.max(0) + row_
+    k = [int(np.argmax(best))]
+    for j in reversed(came):
+        k.append(int(np.clip(k[-1] + j[k[-1]], 0, n - 1)))
+    k = k[::-1]
+    t = T[near][k]
+    mid = (at + w / 2) / r
+    if len(mid) < 4:
+        return lambda q: np.full_like(np.asarray(q, float), np.median(t))
+    c = np.polyfit(mid / mid[-1], t, 4 if len(mid) > 12 else 2, w=np.clip(G[np.arange(len(k)), k], 0.05, 1))
+    return lambda q: np.polyval(c, np.clip(np.asarray(q, float), mid[0], mid[-1]) / mid[-1])
+
+
 def follow(e, about):
+    """Where every beat is: the second of beat k as a smooth line. First how fast it is and how that changes, then, on a clock that runs with it, the exact place of
+    the beats. Returns the line, the tempo in the middle, how much of the song agrees, and by how much the tempo changes from one end to the other."""
+    r = LOW / HOP
+    fast = pace(e, about)
+    t = np.arange(len(e)) / r
+    v = fast(t)
+    main = float(np.median(v))
+    own = np.concatenate([[0], np.cumsum(v[:-1] / main / r)])  # seconds on that clock
+    even = np.interp(np.arange(0, own[-1], 1 / r), own, e)
+    line, bpm, sure = steady(even, main)
+    back = lambda q: np.where(q > own[-1], t[-1] + (q - own[-1]) * main / v[-1], np.where(q < 0, q * main / v[0], np.interp(q, own, t)))
+    whole = lambda k: back(line(k))
+    n = int(np.searchsorted(line(np.arange(9000)), own[-1]))
+    k = np.array([8, n - 8])
+    ends = 60 / (whole(k + 4) - whole(k - 4)) * 8
+    return whole, bpm, sure, float(ends[1] / ends[0] - 1)
+
+
+def steady(e, about):
     """Where every beat is: the second of beat k as a smooth line, for the tempo breathes but it does not jump. The song is looked at through windows of a quarter
     of a minute. In each of them, for every place that a beat could have, it is counted how many attacks it would catch; then the smoothest way is taken through
     all the windows at once. So a window with a silence in it, or with nothing but off-beats, cannot throw the count out. Returns the line, the tempo, and how much
@@ -113,7 +185,7 @@ def follow(e, about):
         return np.mean([places(a, p).max() for a in starts[:: max(1, len(starts) // 24)]])
 
     mid = 60 / about * r
-    tries = mid * np.arange(0.92, 1.0801, 0.0015)
+    tries = mid * np.arange(0.985, 1.01501, 0.001)
     p = tries[int(np.argmax([best(q) for q in tries]))]
     tries = p * np.arange(0.997, 1.00301, 0.00025)
     p = tries[int(np.argmax([best(q) for q in tries]))]
@@ -186,13 +258,65 @@ def straighten(X, line, first, bpm, beats):
     return out
 
 
+def evened(X, line, first, bpm, beats):
+    """Every layer with beat k of the song, from the beat `first` on, at k * 60 / bpm. If that bends the pitch by less than a sixth of a semitone, it is only read
+    faster and slower, for that costs nothing of the sound; else it is stretched. Returns the layers, and how that was done."""
+    pace_ = 60 / np.diff(line(np.arange(first, first + beats + 1)))
+    bend = 1200 * np.log2(np.percentile(np.maximum(pace_ / bpm, bpm / pace_), 95))
+    if bend < 16:
+        return straighten(X, line, first, bpm, beats), f'read faster and slower, {bend:.0f} cents beside its pitch at the most'
+    k = np.arange(0, beats + 1, 2)
+    Y = stretched(X, SR, np.round(line(first + k) * SR), np.round(k * 60 / bpm * SR), int(round(beats * 60 / bpm * SR)))
+    return Y, f'stretched from {pace_.min():.1f} to {pace_.max():.1f} beats a minute'
+
+
+def arranged(X, line, first, bpm, parts):
+    """The parts of a song, [(bar, bar), ...] counted from 0, one behind the other. A new one is led in just before its first beat, so that nothing of its attack is
+    lost and nothing of what was to come in the old one is heard. There is a beat more in front and behind."""
+    beat = 60 / bpm * SR
+    N = lambda beats: int(round(beats * beat))
+    total = sum(4 * (z - a) for a, z in parts)
+    out = [np.zeros((N(total + 2), 2)) for _ in X]
+    F, near = int(0.015 * SR), int(0.02 * SR)
+    up = (0.5 - 0.5 * np.cos(np.pi * (np.arange(F) + 0.5) / F))[:, None]
+    at = 0  # beats
+    for i, (a, z) in enumerate(parts):
+        Y, how = evened(X, line, first + 4 * a - 1, bpm, 4 * (z - a) + 2)
+        print(f'  bars {a + 1} to {z}: {how}')
+        begin = 0 if i == 0 else N(at + 1) - near - F  # sample of the result
+        skip = begin - N(at)
+        for o, y in zip(out, Y):
+            y = y[skip : skip + len(o) - begin].copy()
+            if i:
+                y[:F] *= up
+                o[begin : begin + F] *= 1 - up
+                o[begin + F :] = 0
+            o[begin : begin + len(y)] += y
+        at += 4 * (z - a)
+    return out
+
+
 def chroma(x):
+    """How much of each of the twelve notes there is, moment by moment. Only the peaks of the spectrum count, not their slopes: a strong low D would otherwise be
+    heard as a bit of C sharp and E flat as well."""
     y = librosa.resample(x.mean(1), orig_sr=SR, target_sr=LOW)
-    return librosa.feature.chroma_cqt(y=y, sr=LOW, hop_length=512, bins_per_octave=36, norm=None), LOW / 512
+    C = np.abs(librosa.cqt(y, sr=LOW, hop_length=512, fmin=librosa.note_to_hz('C1') * 2 ** (-1 / 36), n_bins=252, bins_per_octave=36))
+    P = np.pad(C, ((2, 2), (0, 0)))
+    top = (C >= P[1:-3]) & (C > P[3:-1]) & (C >= P[:-4]) & (C > P[4:]) & (C > 0.03 * C.max(0, keepdims=True))
+    C = np.where(top, C, 0)
+    note = ((np.arange(252) + 0) // 3) % 12  # three bins to a semitone, the note itself in the middle one
+    H = np.zeros((12, C.shape[1]))
+    np.add.at(H, note, C)
+    return H, LOW / 512
+
+
+def played(p):
+    """Without the overtones: every note brings a bit of its major third along (its fifth partial), and a low D alone would pass for D major."""
+    return np.maximum(0, p - 0.35 * np.roll(p, 4, 0))
 
 
 def key_of(H):
-    p = np.sqrt(H).mean(1)
+    p = played(np.sqrt(H).mean(1))
     maj = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
     mi = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
     return max(((np.corrcoef(p, np.roll(m, i))[0, 1], i, minor) for i in range(12) for m, minor in ((maj, 0), (mi, 1))))[1:]
@@ -219,6 +343,7 @@ def row(halves, home=None, quiet=None):
     extra = np.array([0.05 * all((root + q) % 12 in home for q in CHORDS[name]) - RARE.get(name, 0) if home else 0 for root, name in STATES])
     V, score = np.zeros((len(halves), 12)), np.zeros((len(halves), len(STATES)))
     for k, (h, b) in enumerate(halves):
+        h, b = played(h), played(b)
         v = h / (h.max() + 1e-6) + 0.45 * b / (b.max() + 1e-6)
         V[k] = v / (v.max() + 1e-6)
         q = v - v.mean()
@@ -306,22 +431,26 @@ def other_foot(line, e, count):
     return lambda q: line(np.asarray(q, float) + by)
 
 
-def on_time(y, P, early):
+def on_time(Y, P, early):
     """Sample P is the first beat, and the first note is so many seconds early: begin with it all the same. It is read from a little further in front, and while
-    it rings on, that reading is led over into the right one where the two are most alike. Returns what comes from sample P on."""
+    it rings on, that reading is led over into the right one where the two are most alike. Y: layers. Returns what comes from sample P on."""
+    m = sum(Y).mean(1)
     fade, best = int(0.06 * SR), (-2, 0, 0)
     for go in range(int(0.1 * SR), int(0.36 * SR), 480):
-        b = y[P + go : P + go + fade].mean(1)
+        b = m[P + go : P + go + fade]
         for d in range(int((early - 0.008) * SR), int((early + 0.012) * SR), 12):
-            a = y[P + go - d : P + go - d + fade].mean(1)
+            a = m[P + go - d : P + go - d + fade]
             c = a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9)
             if c > best[0]:
                 best = (c, go, d)
     c, go, d = best
-    out = y[P:].copy()
-    out[:go] = y[P - d : P - d + go]
     w = 0.5 - 0.5 * np.cos(np.pi * np.arange(fade) / fade)[:, None]
-    out[go : go + fade] = y[P - d + go : P - d + go + fade] * (1 - w) + y[P + go : P + go + fade] * w
+    out = []
+    for y in Y:
+        o = y[P:].copy()
+        o[:go] = y[P - d : P - d + go]
+        o[go : go + fade] = y[P - d + go : P - d + go + fade] * (1 - w) + y[P + go : P + go + fade] * w
+        out.append(o)
     print(f'the first note is {early * 1000:.0f} ms early: it begins on the beat, and is back in its place after {go / SR:.2f} s, where both are alike to {c:.2f}')
     return out
 
@@ -334,8 +463,9 @@ def looks(x):
     return np.vstack([H / (np.percentile(H, 99) + 1e-9), librosa.power_to_db(M, ref=np.max) / 80 + 1]), r
 
 
-def loops(x, bpm, bars, least=44, most=92):
-    """Between which two bars one can jump back without anybody noticing."""
+def loops(x, bpm, bars, least=44, most=92, end=106):
+    """Between which two bars one can jump back without anybody noticing. least, most: seconds that it lasts. end: at which second it is over at the latest, for
+    everything before it has to be kept in memory as well."""
     F, r = looks(x)
     bar = 240 / bpm
     f = lambda b, n: F[:, max(0, int(b * bar * r)) : int((b + n) * bar * r)]
@@ -344,7 +474,7 @@ def loops(x, bpm, bars, least=44, most=92):
     out = []
     for a in range(2, bars - 8):
         for n in range(8, bars - a - 1, 4):
-            if not least <= n * bar <= most:
+            if not least <= n * bar <= most or (a + n + 1) * bar > end:
                 continue
             s = 0
             for q, wt in ((-1, 1.0), (0, 1.0), (1, 0.6)):  # what came before, what comes, and what comes then
@@ -355,28 +485,63 @@ def loops(x, bpm, bars, least=44, most=92):
                 s -= wt * np.abs(p[:, :w] - o[:, :w]).mean()
             else:
                 # whole eights are how people count, a long one is better than a short one, and most of it should have the band in it
-                s += 0.02 * (n % 8 == 0) + 0.02 * (n % 16 == 0) + 0.0008 * n * bar - 0.004 * np.maximum(0, -loud_[a : a + n] - 6).mean()
+                s += 0.02 * (n % 8 == 0) + 0.02 * (n % 16 == 0) + 0.0012 * n * bar - 0.004 * np.maximum(0, -loud_[a : a + n] - 6).mean()
                 out.append((s, a, a + n))
-    return sorted(out, reverse=True)[:5]
+    return sorted(out, reverse=True)[:12]
 
 
-def cutting(x, bpm, a, z):
-    """Where a film may cut: [second, strength]. 3 where the band comes in with everything, 2 where a new part begins, 1 every four bars."""
+FADE = 0.05  # seconds in which one is led over into the other
+
+
+def joint(x, bpm, a, z):
+    """Where near the ends of the loop the music is so like itself that one can be led over into the other: (how alike, seconds beside the bar)."""
+    m = x.mean(1)
+    bar, F = 240 / bpm, int(FADE * SR)
+    e = attacks(x)
+    i, j = int(round(a * bar * SR)), int(round(z * bar * SR))
+    best = (-9, 0, 0)
+    for t in range(-int(0.9 * bar * SR), int(0.9 * bar * SR), 192):
+        p, q = m[i + t : i + t + F], m[j + t : j + t + F]
+        if i + t < 0 or len(q) < F:
+            continue
+        c = p @ q / (np.linalg.norm(p) * np.linalg.norm(q) + 1e-3)
+        h = max(e[int((k + t) / SR * LOW / HOP) : int((k + t + F) / SR * LOW / HOP) + 2].max(initial=0) for k in (i, j))
+        s = c - 0.6 * min(1, h) - 0.02 * abs(t) / SR
+        if s > best[0]:
+            best = (s, t / SR, c)
+    return best
+
+
+def cutting(x, bpm, a, z, told=None):
+    """Where a film may cut: [second, strength]. 3 where the band comes in with everything or the bass drops, 2 where a new part begins, 1 every four bars.
+    told: the bars of the first kind, if somebody has listened."""
     F, r = looks(x)
     bar = 240 / bpm
-    e = np.array([np.sqrt((x[int(b * bar * SR) : int((b + 1) * bar * SR)] ** 2).mean() + 1e-12) for b in range(z)])
-    e = 20 * np.log10(e / e.max())
+    y = librosa.resample(x.mean(1), orig_sr=SR, target_sr=LOW)
+    M = np.abs(librosa.stft(y, n_fft=2048, hop_length=512)) ** 2
+    deep = M[librosa.fft_frequencies(sr=LOW, n_fft=2048) < 120].sum(0)
+    level = lambda v: 10 * np.log10(np.array([v[int(b * bar * r) : max(int(b * bar * r) + 1, int((b + 1) * bar * r))].mean() for b in range(z)]) + 1e-9)
+    e, low = level(M.sum(0)), level(deep)
     f = lambda b, n: F[:, max(0, int(b * bar * r)) : max(1, int((b + n) * bar * r))].mean(1)
     new = np.array([np.abs(f(max(0, b - 2), min(2, b) or 1) - f(b, 2)).mean() if 0 < b < z - 1 else 0 for b in range(z)])
-    rise = np.array([e[b] - e[max(0, b - 2) : b].mean() if 0 < b < z - 1 and e[b] > np.median(e) - 4 else 0 for b in range(z)])
+    up = lambda v, b, most: np.clip(v[b] - v[max(0, b - 2) : b].mean(), -most, most)
+    # how much of a door slamming every bar is: louder, deeper, different; and people count in fours and eights
+    slam = np.full(z, -99.0)
+    for b in range(1, z - 1):
+        if b * bar > 3 and e[b] > np.median(e) - 4:
+            slam[b] = up(e, b, 9) + 0.4 * up(low, b, 15) + 30 * new[b] + (3 if (b - a) % 8 == 0 else 1.5 if (b - a) % 4 == 0 else -4)
     on = [b for b in range(z) if (b - a) % 4 == 0 or new[b] > np.percentile(new, 93)]
-    k = {b: 1 for b in on}
-    for b in on:
-        if new[b] >= np.percentile(new, 78) or (b - a) % 8 == 0:
-            k[b] = 2
-    for b in sorted(on, key=lambda b: -(rise[b] + 40 * new[b]))[: max(2, round((z - a) * bar / 25))]:
-        if rise[b] > 1 and b > 0:
-            k[b] = 3
+    k = {b: 2 if new[b] >= np.percentile(new, 78) or (b - a) % 8 == 0 else 1 for b in on}
+    doors = list(told or [])
+    for b in np.argsort(-slam) if not doors else []:
+        if len(doors) < max(3, round(z * bar / 45)) and slam[b] > 3 and all(abs(b - q) * bar > 7 for q in doors):
+            doors.append(int(b))
+    for b in doors:
+        k[b] = 3
+    for b in doors:  # a film runs up to it for some ten seconds, and begins on something as well
+        near = [q for q in range(b) if 7.6 < (b - q) * bar < 14 and (q - a) % 4 == 0]
+        if near and not any(k.get(q, 0) > 1 for q in near):
+            k[min(near, key=lambda q: abs((b - q) * bar - 10))] = 2
     return [[round(b * bar, 3), k[b]] for b in sorted(k)]
 
 
@@ -392,7 +557,7 @@ def beside(x, bpm, beats):
     out, lag = [], np.arange(-int(p / 3), int(p / 3) + 1)
     for k in range(0, beats - 15, 8):
         g = (k + np.arange(16)) * p
-        s = np.array([np.interp(g + l, np.arange(len(e)), e).mean() for l in lag])
+        s = np.array([np.interp(g + l, np.arange(len(e)), e).mean() for l in lag]) * (1 - 0.5 * np.abs(lag) / lag.max())  # (a sixteenth beside it is no mistake of the count)
         if s.max() > 2 * s.mean():  # otherwise there is no beat to be heard here
             out.append((k // 4 + 1, lag[int(np.argmax(s))] / r * 1000))
     return out
@@ -405,24 +570,32 @@ def main():
     A.add_argument('--whole', action='store_true')
     A.add_argument('--dry', action='store_true')
     A.add_argument('--bpm', type=float)
+    A.add_argument('--begin', type=int, default=1)
+    A.add_argument('--skip')
     A.add_argument('--loop')
     A.add_argument('--first', type=float)
-    A.add_argument('--layers', type=int, default=2, choices=[1, 2, 3])
+    A.add_argument('--layers', type=int, choices=[1, 2, 3])
+    A.add_argument('--enter')
+    A.add_argument('--slam')
     A.add_argument('--title', default='')
     A.add_argument('--rate', type=int)
     A.add_argument('--keep', default=os.path.join(tempfile.gettempdir(), 'loose-lines-songs'), help='where split songs are kept')
     o = A.parse_args()
+    o.layers = 1 if o.whole else o.layers or 2
     table = f'{OUT}/music.json'
     J = json.load(open(table))
     old = J.get(o.piece) or J['porto']
     x = read(o.song)
     drums, bass, rest = split(x, o.keep)
-    beat = drums + 0.7 * bass if loud(drums) > loud(x) - 24 else x
-    struck = attacks(beat)
-    line, bpm, sure = follow(struck, o.bpm or old['bpm'])
     cents, clear = tuning(bass + rest)
-    cents = cents if abs(cents) > 3 and clear > 0.3 else 0
-    print(f'{len(x) / SR:.1f} s, {loud(x):.1f} LUFS, {bpm:.2f} beats a minute ({sure * 100:.0f}% of the windows agree), {cents:+.0f} cents beside 440')
+    if abs(cents) > 3 and clear > 0.3:  # read a little slower or faster, and it is in tune with the game
+        drums, bass, rest = (librosa.resample(y.T, orig_sr=SR, target_sr=SR * 2 ** (cents / 1200)).T for y in (drums, bass, rest))
+        x = drums + bass + rest
+    else:
+        cents = 0
+    struck = attacks(drums + 0.7 * bass if loud(drums) > loud(x) - 24 else x)
+    line, bpm, sure, change = follow(struck, o.bpm or old['bpm'])
+    print(f'{len(x) / SR:.1f} s, {loud(x):.1f} LUFS, {cents:+.0f} cents beside 440; {bpm:.2f} beats a minute ({sure * 100:.0f}% of the windows agree), {change * 100:+.1f}% from one end to the other')
     # beat 0 of the line is somewhere: the count begins with the bar that the first note is in
     count = int(np.searchsorted(line(np.arange(5000)), len(x) / SR))
     place, clearly = downbeat(bass, rest, line, count)
@@ -433,58 +606,90 @@ def main():
         line = other_foot(line, struck, count)
     heard = np.flatnonzero(uniform_filter1d(np.abs(x).max(1), 480) > 0.004) / SR
     k = np.arange(one - 400, count + 40, 4)
-    t = line(k)
     # a note that is a little early for the first beat still belongs to it
-    first = int(k[np.flatnonzero(t <= heard[0] + 0.12)[-1]])
+    first = int(k[np.flatnonzero(line(k) <= heard[0] + 0.12)[-1]])
     e = attacks(x)
     a, z = (int(max(0, float(line(first)) + d) * LOW / HOP) for d in (-0.1, 0.02))
     early = float(line(first)) - (a + int(np.argmax(e[a : z + 1]))) * HOP / LOW if e[a : z + 1].max() > 0.3 else 0
     early = early if early > 0.015 else 0
     beats = int(np.ceil((np.interp(heard[-1], line(np.arange(count + 40)), np.arange(count + 40)) - first) / 4)) * 4
     bars = beats // 4
-    # the tempo that makes whole hundredths of a second of the loop, so that it is a whole number of samples at every rate
+    # which bars are played, one behind the other
+    parts, at = [], o.begin - 1
+    for q in (o.skip or '').split(','):
+        if q:
+            u, v = (int(k) - 1 for k in q.split(':'))
+            parts.append((at, u))
+            at = v
+    parts.append((at, bars))
+    place_of = lambda b: next(sum(z - a for a, z in parts[:i]) + b - a for i, (a, z) in enumerate(parts) if a <= b <= z)  # bar b of the song, as it is played
+    bars = sum(z - a for a, z in parts)
+    if o.begin > 1:
+        early = 0
+    # the tempo of the last part, which is usually the biggest, unless somebody says otherwise; and one that makes whole hundredths of a second of the loop, so that
+    # it is a whole number of samples at every rate
+    if len(parts) > 1:
+        bpm = float(np.median(60 / np.diff(line(np.arange(first + 4 * parts[-1][0], first + 4 * parts[-1][1])))))
     even = lambda bpm, n: n * 240 / round(n * 240 / bpm, 2)
-    bpm *= 2 ** (-cents / 1200)
     if o.whole:
         a, z = 0, bars
+    elif o.loop:
+        a, z = (place_of(int(q) - 1) for q in o.loop.split(':'))
     else:
-        S = straighten([x], line, first, bpm, beats)[0]
-        L = loops(S, bpm, bars)
-        print('loops:', ', '.join(f'{p + 1}:{q + 1} ({(q - p) * 240 / bpm:.0f} s, {s:.3f})' for s, p, q in L))
-        a, z = (int(q) - 1 for q in o.loop.split(':')) if o.loop else L[0][1:]
+        S = arranged([x], line, first, bpm, parts)[0][int(round(60 / bpm * SR)) :]
+        L = [(s + 0.12 * q[0], a, z, q) for s, a, z in loops(S, bpm, bars) for q in [joint(S, bpm, a, z)]]
+        L.sort(key=lambda q: -q[0])
+        print('loops:', ', '.join(f'{p + 1}:{q + 1} ({(q - p) * 240 / bpm:.0f} s, {s:.3f}, alike {j[2]:.2f})' for s, p, q, j in L[:5]))
+        a, z = L[0][1:3]
     bpm = even(bpm, z - a)
     bar = 240 / bpm
-    # one beat more in front, for what is early
     P = int(round(60 / bpm * SR))
-    X = straighten([drums, bass, rest], line, first - 1, bpm, beats + 1)
-    before = [y[:P] for y in X]
+    X = arranged([drums, bass, rest], line, first, bpm, parts)  # with one beat more in front, for what is early
+    if early:
+        first_note = on_time(X, P, early)
+    before = sum(y[:P] for y in X)
     drums, bass, rest = (y[P:] for y in X)
     H, _ = chroma(bass + rest)
     key = key_of(H)
-    bits, said, there = harmony(bass, rest, bpm, beats, key)
+    bits, said, there = harmony(bass, rest, bpm, 4 * bars, key)
     print(f'{bpm:.3f} beats a minute now, {NAMES[key[0]]} {"minor" if key[1] else "major"}, {bars} bars; the first beat of a bar is number {place / 2:g}, {"and that is clear" if clearly > 0.25 else "BUT LISTEN, that is a guess"} ({clearly:.2f})')
-    for k in range(0, bars, 8):
-        print(f'  bar {k + 1:3}  ' + '  '.join('/'.join(dict.fromkeys(said[2 * b : 2 * b + 2])) for b in range(k, min(bars, k + 8))))
-    layers = [('song', drums + bass + rest)] if o.whole or o.layers == 1 else [('beat', drums + bass), ('tune', rest)] if o.layers == 2 else [('drums', drums), ('bass', bass), ('tune', rest)]
+    db = lambda y, b: 20 * np.log10(np.sqrt((y[int(b * bar * SR) : int((b + 4) * bar * SR)] ** 2).mean() + 1e-9))
+    top = max(db(drums + bass + rest, b) for b in range(0, bars, 4))
+    for k in range(0, bars, 4):
+        in_ = '   ' if o.whole else ' > ' if k <= a < k + 4 else ' < ' if k <= z < k + 4 else ' | ' if a < k < z else '   '
+        print(f'  {in_}bar {k + 1:3} {k * bar:5.0f} s  ' + '  '.join(f'{n} {"#" * max(0, int((db(y, k) - top + 30) / 3)):10}' for n, y in (('drums', drums), ('bass', bass), ('rest', rest))) + '  ' + ' | '.join('/'.join(dict.fromkeys(said[2 * b : 2 * b + 2])) for b in range(k, min(bars, k + 4))))
+    if early:
+        drums, bass, rest = first_note
+    layers = [('song', drums + bass + rest)] if o.layers == 1 else [('beat', drums + bass), ('tune', rest)] if o.layers == 2 else [('bass', bass), ('drums', drums), ('tune', rest)]
     N = lambda b: int(round(b * bar * SR))
-    over = N(1) + SR // 5  # what follows the end of the loop, for every way in which a browser may read a file
     if o.whole:
-        # once from the first bar, and then round and round: behind the last bar stands the first one again
-        go, intro = 0, 1
-        layers = [(k, np.vstack([y[: N(bars)], np.zeros((over, 2))])) for k, y in layers]
-        for _, y in layers:
-            y[N(bars) : N(bars) + over] += y[:over].copy()
-            y[N(bars) - P : N(bars)] += sum(before)
-            if early:
-                y[:] = on_time(np.vstack([sum(before), y]), P, early)
-        turn = lambda v, n: v[n:] + v[:n]
-        bits = turn(bits[: 2 * bars], 2)
+        # once from the first bar, and then round and round: behind the last bar stands the first one again, but there an early note comes early
+        over = N(1) + SR // 5  # and a little more, for every way in which a browser may read a file
+        y = np.vstack([layers[0][1][: N(bars)], np.zeros((over, 2))])
+        y[N(bars) : N(bars) + over] += sum(q[P : P + over] for q in X)
+        y[N(bars) - P : N(bars)] += before
+        layers = [('song', y)]
+        bits = bits[2 : 2 * bars] + bits[:2]
         a, z = 1, bars + 1
+        turn = a * bar
     else:
-        go = max(0, a - 4)  # so many bars are heard once, before it goes round
-        bits = bits[2 * a : 2 * z]
-        layers = [(k, y[N(go) : N(z) + SR // 5]) for k, y in layers]
-        a, z, intro = a - go, z - go, a - go
+        # from the beginning of the song to the end of the loop; there it is led over into what comes at the beginning of the loop, and goes on with that for a while,
+        # so that the browser jumps back from one place to another where both are the same
+        alike, t, c = joint(sum(y for _, y in layers), bpm, a, z)
+        fade = FADE
+        if o.loop or c < 0.75:  # otherwise just before the first beat, as any other cut
+            t, fade = -0.035, 0.015
+        i, j, F, more = N(a) + int(t * SR), N(z) + int(t * SR), int(fade * SR), int(0.8 * SR)
+        up = (0.5 - 0.5 * np.cos(np.pi * (np.arange(F) + 0.5) / F))[:, None]
+        made = []
+        for k, y in layers:
+            q = y[i : i + F + more].copy()
+            q[:F] = y[j : j + F] * (1 - up) + q[:F] * up
+            made.append((k, np.vstack([y[:j], q])))
+        layers = made
+        turn = (i + F) / SR + 0.3
+        print(f'it goes back {"just before the first beat" if fade < FADE else f"{t:+.2f} s beside the first beat"} of bar {z + 1}, to bar {a + 1}' + (f'; there the music is like itself to {c:.2f}' if fade == FADE else ''))
+        opening, bits = bits[: 2 * a], bits[2 * a : 2 * z]
     whole = sum(y for _, y in layers)
     # as loud as the game's own pieces (TARGET in make_music.py), and a little softer where one stays for a long time
     g = 10 ** (((-19.5 if o.whole else -18) - loud(whole)) / 20)
@@ -492,22 +697,24 @@ def main():
     eighth = bar / 8
     tune = layers[-1][1] if len(layers) > 1 else None
     if tune is None:
-        tune = np.vstack([rest[: N(bars)], rest[: N(1) + SR]]) if o.whole else rest[N(go) :]
+        tune = np.vstack([rest[: N(bars)], rest[: N(1) + SR]])
     v = np.array([np.sqrt((tune[int((a * bar + k * eighth) * SR) : int((a * bar + (k + 1) * eighth) * SR)] ** 2).mean() + 1e-12) for k in range((z - a) * 8)])
     info = {
         'bpm': bpm,
         'bars': z - a,
-        'introBars': intro,
-        'loopStart': round(a * bar, 4) if a else 0.05,
+        'introBars': a,
+        'loopStart': round(turn, 4),
         'loopLength': round((z - a) * bar, 2),
         'stems': [f'{o.piece}-{k}.m4a' for k, _ in layers],
         'lead': ''.join(str(int(round(9 * min(1, q)))) for q in v / np.percentile(v, 90)),
         'chords': bits,
-        'cuts': cutting(whole, bpm, a, z),
+        **({} if o.whole or not a else {'opening': opening}),
+        'cuts': cutting(whole, bpm, a, z, [place_of(int(q) - 1) for q in o.slam.split(',')] if o.slam else None),
         'key': key[0],
         'song': o.title or True,
         **({} if key[1] else {'major': True}),
         **({'still': True} if o.whole else {}),
+        **({'enter': [int(q) for q in o.enter.split(',')]} if o.enter else {}),
     }
     d = tempfile.mkdtemp()
     names, size = [], 0
@@ -523,7 +730,7 @@ def main():
     B = [read(f) for f in names]
     y = sum(b[: min(map(len, B))] for b in B)
     late = beside(y, bpm, z * 4)
-    ms, worst = np.array([v for _, v in late]), max(late, key=lambda q: abs(q[1]))
+    ms, worst = np.array([v for _, v in late or [(0, 999)]]), max(late or [(0, 999)], key=lambda q: abs(q[1]))
     print(f'{20 * np.log10(g):+.1f} dB, now {loud(y):.1f} LUFS, peak {20 * np.log10(np.abs(y).max()):.1f} dB; {len(y) / SR:.1f} s, {size / 1e6:.2f} MB')
     print(f'CHECK: beats beside the count of the game: {np.median(ms):+.0f} ms, the worst four bars {worst[1]:+.0f} ms (from bar {worst[0]} on); {there * 100:.0f}% of the notes the game may choose are in the music')
     print('cuts:', ' '.join(f'{t:.1f}:{k}' for t, k in info['cuts']))
